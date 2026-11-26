@@ -1,3 +1,4 @@
+import MarkdownRendering
 import MarkdownCore
 import SwiftUI
 

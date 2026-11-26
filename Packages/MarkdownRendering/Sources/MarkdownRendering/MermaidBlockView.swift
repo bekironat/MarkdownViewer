@@ -74,9 +74,16 @@ struct MermaidBlockView: View {
         .background(Color.codeBackground.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.hairline.opacity(0.5)))
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        #if os(iOS)
         .fullScreenCover(isPresented: $fullScreen) {
             DiagramViewer(layout: layout, title: layout.kindName)
         }
+        #else
+        .sheet(isPresented: $fullScreen) {
+            DiagramViewer(layout: layout, title: layout.kindName)
+                .frame(minWidth: 700, idealWidth: 1000, minHeight: 500, idealHeight: 750)
+        }
+        #endif
     }
 
     private func header(_ layout: DiagramLayout) -> some View {
@@ -210,14 +217,16 @@ struct DiagramViewer: View {
                     baseZoom = lastFit
                 }
             }
-            .background(Color(uiColor: .systemBackground))
+            .background(Color.pageBackground)
             .navigationTitle(title)
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
-                ToolbarItemGroup(placement: .bottomBar) {
+                ToolbarItemGroup(placement: Self.zoomPlacement) {
                     Button { setZoom(zoom / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
                     Text("\(Int(zoom * 100))%").monospacedDigit().font(.footnote)
                         .lineLimit(1).fixedSize()
@@ -227,6 +236,12 @@ struct DiagramViewer: View {
             }
         }
     }
+
+    #if os(iOS)
+    private static let zoomPlacement = ToolbarItemPlacement.bottomBar
+    #else
+    private static let zoomPlacement = ToolbarItemPlacement.automatic
+    #endif
 
     private func setZoom(_ value: CGFloat) {
         withAnimation(.snappy) {

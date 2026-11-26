@@ -13,6 +13,8 @@ settings:
 packages:
   MarkdownCore:
     path: Packages/MarkdownCore
+  MarkdownRendering:
+    path: Packages/MarkdownRendering
 targets:
   MarkdownViewer:
     type: application
@@ -25,6 +27,7 @@ targets:
       - path: App/Resources/Assets.xcassets
     dependencies:
       - package: MarkdownCore
+      - package: MarkdownRendering
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.markdownviewer.MarkdownViewer

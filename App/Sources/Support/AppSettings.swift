@@ -41,35 +41,3 @@ final class AppSettings {
     func increaseText() { textSizeIndex = min(textSizeIndex + 1, Self.textSizes.count - 1) }
     func decreaseText() { textSizeIndex = max(textSizeIndex - 1, 0) }
 }
-
-extension DynamicTypeSize {
-    var contentSizeCategory: UIContentSizeCategory {
-        switch self {
-        case .xSmall: .extraSmall
-        case .small: .small
-        case .medium: .medium
-        case .large: .large
-        case .xLarge: .extraLarge
-        case .xxLarge: .extraExtraLarge
-        case .xxxLarge: .extraExtraExtraLarge
-        case .accessibility1: .accessibilityMedium
-        case .accessibility2: .accessibilityLarge
-        case .accessibility3: .accessibilityExtraLarge
-        case .accessibility4: .accessibilityExtraExtraLarge
-        case .accessibility5: .accessibilityExtraExtraExtraLarge
-        @unknown default: .large
-        }
-    }
-}
-
-/// Per-document rendering options passed down the block tree.
-struct RenderContext {
-    var baseURL: URL?
-    var searchTerm: String = ""
-    var wrapCode = false
-    var showLineNumbers = false
-}
-
-extension EnvironmentValues {
-    @Entry var renderContext = RenderContext()
-}

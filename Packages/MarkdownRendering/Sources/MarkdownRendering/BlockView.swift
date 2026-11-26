@@ -1,12 +1,17 @@
 import MarkdownCore
 import SwiftUI
 
-struct BlockView: View {
+public struct BlockView: View {
     let block: MarkdownBlock
     var depth = 0
     @Environment(\.renderContext) private var context
 
-    var body: some View {
+    public init(block: MarkdownBlock, depth: Int = 0) {
+        self.block = block
+        self.depth = depth
+    }
+
+    public var body: some View {
         switch block {
         case .heading(let level, let content, _):
             HeadingView(level: level, content: content)

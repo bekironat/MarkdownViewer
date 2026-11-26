@@ -1,6 +1,5 @@
 import MarkdownCore
 import SwiftUI
-import UIKit
 
 /// Caches highlighted code so scrolling back over a block doesn't re-tokenize it.
 @MainActor
@@ -58,7 +57,7 @@ struct CodeBlockView: View {
                 .foregroundStyle(.secondary)
             Spacer()
             Button {
-                UIPasteboard.general.string = code
+                Clipboard.copy(code)
                 copied = true
                 Task {
                     try? await Task.sleep(for: .seconds(1.5))

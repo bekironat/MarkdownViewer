@@ -37,11 +37,11 @@ Packages/MarkdownCore/     Pure-Swift engine (no UIKit), unit-tested with `swift
   Markdown/                Block + inline parser, GitHub slugger, entities, remote URL rules
   Highlight/               Table-driven tokenizer + language specs
   Mermaid/                 Parsers + Sugiyama-style layered layout, sequence layout
+Packages/MarkdownRendering/ SwiftUI renderers for iOS and macOS, shared with other apps: blocks,
+                           inline text, code, tables, images, theme, Mermaid canvas + viewer
 App/Sources/               SwiftUI app
   Library/                 Library, folders, recents, settings
   Reader/                  Reader screen, outline, find bar
-  Rendering/               Block views, inline AttributedString renderer, code, tables, images
-  Diagrams/                Canvas renderers, full-screen diagram viewer, pie chart
   Web/                     WebKit viewer for HTML, PDF and media links
 project.yml                XcodeGen spec (MarkdownViewer.xcodeproj is generated from it)
 ```

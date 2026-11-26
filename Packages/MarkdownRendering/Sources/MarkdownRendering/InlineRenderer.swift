@@ -3,10 +3,10 @@ import SwiftUI
 
 /// Internal links are wrapped in this scheme so the reader's `OpenURLAction` can tell them
 /// apart from web links and resolve them (anchors, relative files) itself.
-enum InternalLink {
-    static let scheme = "mdviewer-link"
+public enum InternalLink {
+    public static let scheme = "mdviewer-link"
 
-    static func url(for destination: String) -> URL? {
+    public static func url(for destination: String) -> URL? {
         let trimmed = destination.trimmingCharacters(in: .whitespaces)
         if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
            ["http", "https", "mailto", "tel", "sms", "facetime"].contains(scheme) {
@@ -19,7 +19,7 @@ enum InternalLink {
         return components.url
     }
 
-    static func destination(from url: URL) -> String? {
+    public static func destination(from url: URL) -> String? {
         guard url.scheme == scheme else { return nil }
         return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "to" })?.value
     }

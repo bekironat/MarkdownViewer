@@ -1,6 +1,5 @@
 import MarkdownCore
 import SwiftUI
-import UIKit
 
 struct ImageBlockView: View {
     let source: String
@@ -18,7 +17,7 @@ struct ImageBlockView: View {
                     }
                 }
             } else if let image = localImage {
-                Image(uiImage: image)
+                Image(platformImage: image)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: image.size.width)
@@ -35,15 +34,15 @@ struct ImageBlockView: View {
         RemoteMarkdown.imageURL(source, base: context.baseURL)
     }
 
-    private var localImage: UIImage? {
+    private var localImage: PlatformImage? {
         if source.hasPrefix("data:"), let comma = source.firstIndex(of: ","),
            let data = Data(base64Encoded: String(source[source.index(after: comma)...])) {
-            return UIImage(data: data)
+            return PlatformImage(data: data)
         }
         let path = source.removingPercentEncoding ?? source
         guard let base = context.baseURL, base.isFileURL else { return nil }
         let url = URL(fileURLWithPath: path, relativeTo: base.deletingLastPathComponent()).standardizedFileURL
-        return UIImage(contentsOfFile: url.path)
+        return PlatformImage(contentsOfFile: url.path)
     }
 
     private func placeholder(icon: String) -> some View {

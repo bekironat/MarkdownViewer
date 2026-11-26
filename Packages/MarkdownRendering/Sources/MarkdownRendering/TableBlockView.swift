@@ -1,6 +1,10 @@
 import MarkdownCore
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 struct TableBlockView: View {
     let table: MarkdownTable
@@ -99,15 +103,25 @@ struct TableBlockView: View {
         }
     }
 
+    private static func subheadlineFont(_ size: DynamicTypeSize) -> PlatformFont {
+        #if canImport(UIKit)
+        let traits = UITraitCollection(preferredContentSizeCategory: size.contentSizeCategory)
+        return UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits)
+        #else
+        // macOS text styles have fixed sizes; scale them the way the reader's text size setting does.
+        let base = NSFont.preferredFont(forTextStyle: .subheadline)
+        return NSFont.systemFont(ofSize: base.pointSize * size.macScale)
+        #endif
+    }
+
     /// Measures the widest single-line content per column, clamped to a readable range.
     private func columnWidths() -> [CGFloat] {
-        let traits = UITraitCollection(preferredContentSizeCategory: typeSize.contentSizeCategory)
-        let font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits)
-        let bold = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)
+        let font = Self.subheadlineFont(typeSize)
+        let bold = PlatformFont.systemFont(ofSize: font.pointSize, weight: .semibold)
         let count = table.header.count
         let maxWidth: CGFloat = count <= 2 ? 360 : (count == 3 ? 300 : 260)
         var widths = Array(repeating: CGFloat(44), count: count)
-        func measure(_ cell: [MarkdownInline], font: UIFont) -> CGFloat {
+        func measure(_ cell: [MarkdownInline], font: PlatformFont) -> CGFloat {
             let text = cell.plainText as NSString
             return ceil(text.size(withAttributes: [.font: font]).width) + 4
         }
@@ -116,5 +130,46 @@ struct TableBlockView: View {
             for (c, cell) in row.enumerated() where c < count { widths[c] = max(widths[c], measure(cell, font: font)) }
         }
         return widths.map { min($0, maxWidth) }
+    }
+}
+
+extension DynamicTypeSize {
+    #if canImport(UIKit)
+    public var contentSizeCategory: UIContentSizeCategory {
+        switch self {
+        case .xSmall: .extraSmall
+        case .small: .small
+        case .medium: .medium
+        case .large: .large
+        case .xLarge: .extraLarge
+        case .xxLarge: .extraExtraLarge
+        case .xxxLarge: .extraExtraExtraLarge
+        case .accessibility1: .accessibilityMedium
+        case .accessibility2: .accessibilityLarge
+        case .accessibility3: .accessibilityExtraLarge
+        case .accessibility4: .accessibilityExtraExtraLarge
+        case .accessibility5: .accessibilityExtraExtraExtraLarge
+        @unknown default: .large
+        }
+    }
+    #endif
+
+    /// Relative text scale for a Dynamic Type size, with `.large` as 1.
+    public var macScale: CGFloat {
+        switch self {
+        case .xSmall: 0.82
+        case .small: 0.88
+        case .medium: 0.94
+        case .large: 1
+        case .xLarge: 1.12
+        case .xxLarge: 1.24
+        case .xxxLarge: 1.36
+        case .accessibility1: 1.6
+        case .accessibility2: 1.9
+        case .accessibility3: 2.2
+        case .accessibility4: 2.6
+        case .accessibility5: 3
+        @unknown default: 1
+        }
     }
 }
