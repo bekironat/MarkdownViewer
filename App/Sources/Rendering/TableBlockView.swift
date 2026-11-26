@@ -6,9 +6,13 @@ struct TableBlockView: View {
     let table: MarkdownTable
     @Environment(\.renderContext) private var context
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var availableWidth: CGFloat = 0
+
+    private static let cellPadding: CGFloat = 20   // 10 pt each side
+    private static let minColumnWidth: CGFloat = 90
 
     var body: some View {
-        let widths = columnWidths()
+        let widths = fitted(columnWidths(), into: availableWidth)
         ScrollView(.horizontal) {
             Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
@@ -27,11 +31,36 @@ struct TableBlockView: View {
                     .background(rowIndex % 2 == 1 ? Color.tableStripe : Color.clear)
                 }
             }
+            // Take the ideal height so `maxHeight: .infinity` cells stretch to their row, not beyond it.
+            .fixedSize(horizontal: false, vertical: true)
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.hairline))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .padding(1)
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { availableWidth = $0 }
+    }
+
+    /// Shrinks the widest columns so the table fits `available` (e.g. when the outline column
+    /// narrows the reader), never below a readable minimum; text then wraps inside cells.
+    private func fitted(_ widths: [CGFloat], into available: CGFloat) -> [CGFloat] {
+        guard available > 0, !widths.isEmpty else { return widths }
+        let budget = available - 2 - Self.cellPadding * CGFloat(widths.count)
+        var result = widths
+        var excess = result.reduce(0, +) - budget
+        guard excess > 0 else { return result }
+        // Repeatedly trim the shrinkable columns evenly until it fits or nothing can shrink.
+        while excess > 0.5 {
+            let shrinkable = result.indices.filter { result[$0] > Self.minColumnWidth }
+            guard !shrinkable.isEmpty else { break }
+            let share = excess / CGFloat(shrinkable.count)
+            for i in shrinkable {
+                let cut = min(share, result[i] - Self.minColumnWidth)
+                result[i] -= cut
+                excess -= cut
+            }
+        }
+        return result
     }
 
     private func cellView(_ cell: [MarkdownInline], column: Int, width: CGFloat, header: Bool) -> some View {

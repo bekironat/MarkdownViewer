@@ -176,6 +176,7 @@ struct DiagramViewer: View {
     @State private var zoom: CGFloat = 1
     @State private var baseZoom: CGFloat = 1
     @State private var didFit = false
+    @State private var lastFit: CGFloat = 1
 
     var body: some View {
         NavigationStack {
@@ -198,11 +199,15 @@ struct DiagramViewer: View {
                         baseZoom = zoom
                     }
                 }
-                .onAppear {
-                    guard !didFit else { return }
+                // The cover can report a zero size on first appearance (seen on iPad);
+                // fit only once a real size arrives, and refit on rotation until the user zooms.
+                .onChange(of: geo.size, initial: true) { _, container in
+                    guard container.width > 1, container.height > 1 else { return }
+                    if didFit && zoom != lastFit { return }   // user has zoomed; keep their choice
                     didFit = true
-                    zoom = fitScale(size, in: geo.size)
-                    baseZoom = zoom
+                    lastFit = fitScale(size, in: container)
+                    zoom = lastFit
+                    baseZoom = lastFit
                 }
             }
             .background(Color(uiColor: .systemBackground))
@@ -215,6 +220,8 @@ struct DiagramViewer: View {
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { setZoom(zoom / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
                     Text("\(Int(zoom * 100))%").monospacedDigit().font(.footnote)
+                        .lineLimit(1).fixedSize()
+                        .frame(minWidth: 44)
                     Button { setZoom(zoom * 1.25) } label: { Image(systemName: "plus.magnifyingglass") }
                 }
             }
@@ -229,8 +236,8 @@ struct DiagramViewer: View {
     }
 
     private func fitScale(_ content: CGSize, in container: CGSize) -> CGFloat {
-        guard content.width > 0, content.height > 0 else { return 1 }
-        return min(container.width / content.width, container.height / content.height, 2) * 0.95
+        guard content.width > 0, content.height > 0, container.width > 0, container.height > 0 else { return 1 }
+        return max(min(container.width / content.width, container.height / content.height, 2) * 0.95, 0.2)
     }
 }
 

@@ -7,6 +7,9 @@ struct LibraryView: View {
     @State private var importing = false
     @State private var showSettings = false
     @State private var errorMessage: String?
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
 
     var body: some View {
         List {
@@ -27,7 +30,7 @@ struct LibraryView: View {
 
             Section {
                 if library.localFiles.isEmpty {
-                    Text("Put Markdown files in **Files › On My iPhone › Markdown Viewer**, or tap **+** to open files and folders from anywhere.")
+                    Text("Put Markdown files in **Files › On My \(deviceName) › Markdown Viewer**, or tap **+** to open files and folders from anywhere.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else {
@@ -56,6 +59,10 @@ struct LibraryView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Markdown")
         .refreshable { library.reloadLocalFiles() }
+        // Pick up files added through the Files app while we were in the background.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { library.reloadLocalFiles() }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }

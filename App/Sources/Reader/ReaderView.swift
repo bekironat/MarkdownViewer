@@ -29,6 +29,8 @@ struct ReaderView: View {
     @State private var matches: [Int] = []
     @State private var matchIndex = 0
     @State private var linkError: String?
+    /// False until the saved position has been restored, so leaving early doesn't overwrite it.
+    @State private var positionRestored = false
 
     var body: some View {
         content
@@ -55,9 +57,9 @@ struct ReaderView: View {
             }
             .overlay(alignment: .bottomLeading) { backButton }
             .task(id: ref) { await load() }
-            .onDisappear { ReadingPositions.save(position.topBlock, for: ref.url) }
+            .onDisappear { savePosition() }
             .onChange(of: scenePhase) { _, phase in
-                if phase != .active { ReadingPositions.save(position.topBlock, for: ref.url) }
+                if phase != .active { savePosition() }
             }
             .onChange(of: findQuery) { _, newValue in
                 if newValue.isEmpty { matches = []; activeSearchTerm = "" }
@@ -99,6 +101,12 @@ struct ReaderView: View {
             }
             .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { visible in
                 if let first = visible.min(), first != position.topBlock { position.topBlock = first }
+            }
+            // Rotation or opening the outline column reflows every block; the lazy stack keeps the
+            // old pixel offset, which lands somewhere else entirely. Re-anchor on the block we were reading.
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { old, new in
+                guard abs(old - new) > 1, positionRestored, let top = position.topBlock, top > 0 else { return }
+                scrollRequest = ScrollRequest(block: top, animated: false)
             }
             .environment(\.renderContext, RenderContext(
                 baseURL: ref.url,
@@ -188,6 +196,14 @@ struct ReaderView: View {
         } else if let saved = ReadingPositions.load(ref.url), saved < model.document.blocks.count {
             jump(to: saved, recordHistory: false)
         }
+        // Let the restore jump (and its settle pass) land before tracking counts as a position.
+        try? await Task.sleep(for: .milliseconds(300))
+        positionRestored = true
+    }
+
+    private func savePosition() {
+        guard positionRestored else { return }
+        ReadingPositions.save(position.topBlock, for: ref.url)
     }
 
     private func jump(to block: Int, recordHistory: Bool) {

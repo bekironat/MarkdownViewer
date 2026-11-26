@@ -46,6 +46,11 @@ struct OutlineView: View {
                 .onAppear {
                     if let highlighted { proxy.scrollTo(highlighted, anchor: .center) }
                 }
+                // Keep the current section in view as the reader scrolls (the iPad column stays open).
+                .onChange(of: highlighted) { _, new in
+                    guard let new, query.isEmpty else { return }
+                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(new, anchor: .center) }
+                }
             }
         }
         .presentationDetents([.medium, .large])
