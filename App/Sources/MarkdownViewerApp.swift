@@ -29,6 +29,7 @@ struct RootView: View {
                     switch route {
                     case .document(let ref): ReaderView(ref: ref)
                     case .folder(let url): FolderView(url: url)
+                    case .web(let url): WebPageView(url: url)
                     }
                 }
         }

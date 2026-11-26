@@ -20,6 +20,11 @@ A fully native Markdown reader. It uses SwiftUI and Swift only: no web views and
   - A floating **Back** button returns you to where you were before you followed a link.
   - Find in document highlights matches and lets you step to the next or previous one.
   - The app remembers your reading position in each file.
+- **Web**:
+  - **+** › *Open URL…* reads Markdown from any https address. GitHub and GitLab file pages, repositories and folders open as their raw Markdown or README.
+  - Links between remote documents work the same way as local ones: relative links, repository-root links and `#anchors`. Relative images load from the same place.
+  - Links to anything that isn't Markdown open in a built-in WebKit viewer: web pages, PDFs, images, audio and video, remote or local. Markdown links tapped inside that viewer return to the reader.
+  - Documents read from the web are listed under *From the Web* and stay readable offline from the URL cache. Use *Reload* to fetch a fresh copy.
 - **Files**:
   - Files you put in *Files › On My iPhone › Markdown Viewer* show up in the library.
   - **+** opens any file or folder in place, using security-scoped bookmarks and a Recents list.
@@ -29,7 +34,7 @@ A fully native Markdown reader. It uses SwiftUI and Swift only: no web views and
 
 ```
 Packages/MarkdownCore/     Pure-Swift engine (no UIKit), unit-tested with `swift test`
-  Markdown/                Block + inline parser, GitHub slugger, entities
+  Markdown/                Block + inline parser, GitHub slugger, entities, remote URL rules
   Highlight/               Table-driven tokenizer + language specs
   Mermaid/                 Parsers + Sugiyama-style layered layout, sequence layout
 App/Sources/               SwiftUI app
@@ -37,6 +42,7 @@ App/Sources/               SwiftUI app
   Reader/                  Reader screen, outline, find bar
   Rendering/               Block views, inline AttributedString renderer, code, tables, images
   Diagrams/                Canvas renderers, full-screen diagram viewer, pie chart
+  Web/                     WebKit viewer for HTML, PDF and media links
 project.yml                XcodeGen spec (MarkdownViewer.xcodeproj is generated from it)
 ```
 

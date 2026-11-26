@@ -1,3 +1,4 @@
+import MarkdownCore
 import SwiftUI
 import UIKit
 
@@ -29,9 +30,9 @@ struct ImageBlockView: View {
         .accessibilityLabel(alt.isEmpty ? "Image" : alt)
     }
 
+    /// Absolute web images, and relative images inside a document that came from the web.
     private var remoteURL: URL? {
-        guard let url = URL(string: source), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
-        return url
+        RemoteMarkdown.imageURL(source, base: context.baseURL)
     }
 
     private var localImage: UIImage? {
@@ -40,7 +41,7 @@ struct ImageBlockView: View {
             return UIImage(data: data)
         }
         let path = source.removingPercentEncoding ?? source
-        guard let base = context.baseURL else { return nil }
+        guard let base = context.baseURL, base.isFileURL else { return nil }
         let url = URL(fileURLWithPath: path, relativeTo: base.deletingLastPathComponent()).standardizedFileURL
         return UIImage(contentsOfFile: url.path)
     }

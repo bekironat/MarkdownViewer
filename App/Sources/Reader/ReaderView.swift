@@ -78,7 +78,20 @@ struct ReaderView: View {
         case .loading:
             ProgressView("Loading…").frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
-            ContentUnavailableView("Couldn't Open File", systemImage: "exclamationmark.triangle", description: Text(message))
+            if RemoteMarkdown.isRemote(ref.url) {
+                ContentUnavailableView {
+                    Label("Couldn't Load Document", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(message + "\n\n" + ref.url.absoluteString)
+                } actions: {
+                    Button("Try Again") { Task { await load() } }
+                        .buttonStyle(.borderedProminent)
+                    // Not every URL is Markdown; let the user see it as a page instead.
+                    Button("View as Web Page") { router.openWeb(RemoteMarkdown.browserURL(for: ref.url)) }
+                }
+            } else {
+                ContentUnavailableView("Couldn't Open File", systemImage: "exclamationmark.triangle", description: Text(message))
+            }
         case .loaded:
             documentScroll
         }
@@ -150,7 +163,17 @@ struct ReaderView: View {
                 Toggle(isOn: $settings.showLineNumbers) { Label("Line Numbers", systemImage: "list.number") }
                 Divider()
                 Button { jump(to: 0, recordHistory: true) } label: { Label("Go to Top", systemImage: "arrow.up.to.line") }
-                ShareLink(item: ref.url) { Label("Share File", systemImage: "square.and.arrow.up") }
+                if RemoteMarkdown.isRemote(ref.url) {
+                    Button { Task { await model.load(ref.url, reload: true) } } label: {
+                        Label("Reload", systemImage: "arrow.clockwise")
+                    }
+                    Button { systemOpenURL(RemoteMarkdown.browserURL(for: ref.url)) } label: {
+                        Label("Open in Browser", systemImage: "safari")
+                    }
+                    ShareLink(item: RemoteMarkdown.browserURL(for: ref.url)) { Label("Share Link", systemImage: "square.and.arrow.up") }
+                } else {
+                    ShareLink(item: ref.url) { Label("Share File", systemImage: "square.and.arrow.up") }
+                }
             } label: {
                 Image(systemName: "textformat.size")
             }
@@ -191,6 +214,7 @@ struct ReaderView: View {
     private func load() async {
         await model.load(ref.url)
         guard case .loaded = model.state else { return }
+        if RemoteMarkdown.isRemote(ref.url) { library.noteOpenedRemote(ref.url, title: model.title) }
         if let fragment = ref.fragment, let index = model.blockIndex(forAnchor: fragment) {
             jump(to: index, recordHistory: false)
         } else if let saved = ReadingPositions.load(ref.url), saved < model.document.blocks.count {
@@ -216,6 +240,8 @@ struct ReaderView: View {
 
     private func handleLink(_ url: URL) -> OpenURLAction.Result {
         guard let destination = InternalLink.destination(from: url) else {
+            // Absolute web link: Markdown opens in the reader, anything else in the web viewer.
+            if RemoteMarkdown.isRemote(url) { return openRemote(url) }
             return .systemAction(url)
         }
         // Same-document anchor.
@@ -227,6 +253,14 @@ struct ReaderView: View {
                 linkError = "There's no section named “\(anchor)” in this document."
             }
             return .handled
+        }
+        // Relative link inside a document that came from the web.
+        if RemoteMarkdown.isRemote(ref.url) {
+            guard let target = RemoteMarkdown.resolve(destination, against: ref.url) else {
+                linkError = "Couldn't understand the link “\(destination)”."
+                return .handled
+            }
+            return openRemote(target)
         }
         // Relative file link, optionally with a fragment.
         var path = destination
@@ -249,10 +283,33 @@ struct ReaderView: View {
             }
             return .handled
         }
-        if FileManager.default.fileExists(atPath: target.path) {
-            return .systemAction(target)
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory) {
+            // A linked folder lists its Markdown files; HTML, PDFs and media open in the web viewer.
+            if isDirectory.boolValue { router.openFolder(target) } else { router.openWeb(target) }
+            return .handled
         }
         linkError = "Couldn't find “\(decoded)”."
+        return .handled
+    }
+
+    /// Opens a web URL: Markdown documents in the reader (including GitHub/GitLab pages that
+    /// show a .md file), anything else in the in-app web viewer.
+    private func openRemote(_ url: URL) -> OpenURLAction.Result {
+        guard let document = RemoteMarkdown.documentURL(for: url) else {
+            // Web pages, PDFs, images, audio and video open in the in-app WebKit viewer.
+            router.openWeb(RemoteMarkdown.browserURL(for: url))
+            return .handled
+        }
+        let fragment = url.fragment.flatMap { $0.isEmpty ? nil : $0 }
+        if document == ref.url {
+            // A full URL pointing back into this same document.
+            if let fragment, let index = model.blockIndex(forAnchor: fragment) {
+                withAnimation(.snappy) { jump(to: index, recordHistory: true) }
+            }
+            return .handled
+        }
+        router.open(DocumentRef(url: document, fragment: fragment))
         return .handled
     }
 

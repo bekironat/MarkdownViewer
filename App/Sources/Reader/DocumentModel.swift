@@ -17,11 +17,13 @@ final class DocumentModel {
     /// Lower-cased searchable text per top-level block.
     private var searchTexts: [String] = []
 
-    func load(_ url: URL) async {
-        title = url.deletingPathExtension().lastPathComponent
+    func load(_ url: URL, reload: Bool = false) async {
+        if document.blocks.isEmpty { title = url.deletingPathExtension().lastPathComponent }
         do {
-            let result = try await Task.detached(priority: .userInitiated) { () throws -> (MarkdownDocument, [String]) in
-                let text = try LibraryStore.readText(at: url)
+            let text = RemoteMarkdown.isRemote(url)
+                ? try await RemoteLoader.text(at: url, reload: reload)
+                : try await Task.detached(priority: .userInitiated) { try LibraryStore.readText(at: url) }.value
+            let result = await Task.detached(priority: .userInitiated) { () -> (MarkdownDocument, [String]) in
                 let doc = MarkdownParser.parse(text)
                 return (doc, doc.blocks.map { SearchText.fold($0.plainText) })
             }.value
@@ -30,6 +32,8 @@ final class DocumentModel {
             if let docTitle = document.title, !docTitle.isEmpty { title = docTitle }
             state = .loaded
         } catch {
+            // A failed reload keeps the document that's already on screen.
+            if case .loaded = state, reload { return }
             state = .failed(error.localizedDescription)
         }
     }
@@ -57,7 +61,9 @@ final class DocumentModel {
 
 /// Remembers the reading position per file.
 enum ReadingPositions {
-    static func key(_ url: URL) -> String { "position:" + url.standardizedFileURL.path }
+    static func key(_ url: URL) -> String {
+        RemoteMarkdown.isRemote(url) ? "position:" + url.absoluteString : "position:" + url.standardizedFileURL.path
+    }
     static func load(_ url: URL) -> Int? { UserDefaults.standard.object(forKey: key(url)) as? Int }
     static func save(_ block: Int?, for url: URL) {
         if let block, block > 0 { UserDefaults.standard.set(block, forKey: key(url)) }
@@ -75,5 +81,46 @@ enum SearchText {
 
     nonisolated static func matches(_ text: String, _ query: String) -> Bool {
         fold(text).contains(fold(query))
+    }
+}
+
+/// Downloads Markdown from the web. Uses the shared URL cache, so a document read once
+/// stays readable offline.
+enum RemoteLoader {
+    static let maxBytes = 10 * 1024 * 1024
+
+    struct LoadError: LocalizedError {
+        let errorDescription: String?
+    }
+
+    static func text(at url: URL, reload: Bool = false) async throws -> String {
+        var request = URLRequest(url: url, cachePolicy: reload ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,
+                                 timeoutInterval: 20)
+        request.setValue("text/markdown, text/plain;q=0.9, */*;q=0.5", forHTTPHeaderField: "Accept")
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch let error as URLError where !reload && [.notConnectedToInternet, .networkConnectionLost, .timedOut,
+                                                         .cannotFindHost, .cannotConnectToHost, .dataNotAllowed].contains(error.code) {
+            // Offline: fall back to a cached copy if we have one.
+            request.cachePolicy = .returnCacheDataDontLoad
+            guard let cached = try? await URLSession.shared.data(for: request) else { throw error }
+            (data, response) = cached
+        }
+        if let http = response as? HTTPURLResponse {
+            switch http.statusCode {
+            case 200..<300: break
+            case 404: throw LoadError(errorDescription: "The server couldn't find this document (404).")
+            case 401, 403: throw LoadError(errorDescription: "This document isn't public (\(http.statusCode)).")
+            default: throw LoadError(errorDescription: "The server returned an error (\(http.statusCode)).")
+            }
+            if let type = http.mimeType?.lowercased(), type == "text/html" || type == "application/xhtml+xml" {
+                throw LoadError(errorDescription: "This link opens a web page, not a Markdown file.")
+            }
+        }
+        guard data.count <= maxBytes else { throw LoadError(errorDescription: "This document is larger than 10 MB.") }
+        if let text = String(data: data, encoding: .utf8) { return text }
+        return String(decoding: data, as: UTF8.self)
     }
 }

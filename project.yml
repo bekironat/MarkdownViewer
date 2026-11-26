@@ -52,6 +52,9 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # Linked web pages may be plain http; this relaxes ATS for WKWebView content only.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         CFBundleDocumentTypes:

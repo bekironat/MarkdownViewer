@@ -1,3 +1,4 @@
+import MarkdownCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -7,6 +8,8 @@ struct LibraryView: View {
     @State private var importing = false
     @State private var showSettings = false
     @State private var errorMessage: String?
+    @State private var enteringURL = false
+    @State private var urlText = ""
     @Environment(\.scenePhase) private var scenePhase
 
     private var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
@@ -21,6 +24,19 @@ struct LibraryView: View {
                                     systemImage: item.isFolder ? "folder.fill" : "doc.richtext")
                         }
                         .tint(.primary)
+                        .swipeActions {
+                            Button("Remove", role: .destructive) { library.remove(item) }
+                        }
+                    }
+                }
+            }
+
+            if !library.remoteRecents.isEmpty {
+                Section("From the Web") {
+                    ForEach(library.remoteRecents) { item in
+                        NavigationLink(value: Route.document(DocumentRef(url: item.url))) {
+                            FileRow(name: item.title, subtitle: webSubtitle(item), systemImage: "globe")
+                        }
                         .swipeActions {
                             Button("Remove", role: .destructive) { library.remove(item) }
                         }
@@ -69,8 +85,13 @@ struct LibraryView: View {
                     .accessibilityLabel("Settings")
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { importing = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("Open file or folder")
+                Menu {
+                    Button { importing = true } label: { Label("Open File or Folder…", systemImage: "folder") }
+                    Button { urlText = ""; enteringURL = true } label: { Label("Open URL…", systemImage: "globe") }
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Open")
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.markdown, .plainText, .text, .folder],
@@ -90,6 +111,16 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .alert("Open URL", isPresented: $enteringURL) {
+            TextField("https://github.com/owner/repo", text: $urlText)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Cancel", role: .cancel) {}
+            Button("Open") { openURLText() }
+        } message: {
+            Text("A Markdown file, or a GitHub repository, folder or file page.")
+        }
         .alert("Couldn't Open", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -110,6 +141,25 @@ struct LibraryView: View {
         } catch {
             errorMessage = "“\(item.name)” is no longer available. \(error.localizedDescription)"
         }
+    }
+
+    private func openURLText() {
+        var text = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        if !text.contains("://") { text = "https://" + text }
+        guard let url = URL(string: text), RemoteMarkdown.isRemote(url), url.host != nil else {
+            errorMessage = "“\(urlText)” isn't a web address."
+            return
+        }
+        // Known Markdown (and GitHub/GitLab pages for it) opens directly; any other URL is tried as
+        // Markdown too — the reader offers the web view if it turns out to be an HTML page.
+        let document = RemoteMarkdown.documentURL(for: url) ?? url
+        router.open(DocumentRef(url: document, fragment: url.fragment.flatMap { $0.isEmpty ? nil : $0 }))
+    }
+
+    private func webSubtitle(_ item: RemoteRecent) -> String {
+        let host = item.url.host == "raw.githubusercontent.com" ? "GitHub" : (item.url.host ?? "")
+        return host + " · " + item.lastOpened.formatted(.relative(presentation: .named))
     }
 
     private func relativeFolder(of url: URL) -> String {

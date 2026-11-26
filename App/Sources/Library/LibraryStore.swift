@@ -11,6 +11,15 @@ struct DocumentRef: Hashable {
 enum Route: Hashable {
     case document(DocumentRef)
     case folder(URL)
+    case web(URL)
+}
+
+/// A Markdown document opened from the web.
+struct RemoteRecent: Codable, Identifiable, Hashable {
+    var url: URL
+    var title: String
+    var lastOpened: Date
+    var id: URL { url }
 }
 
 struct RecentItem: Codable, Identifiable, Hashable {
@@ -35,6 +44,7 @@ final class LibraryStore {
     private(set) var samples: [URL] = []
     private(set) var localFiles: [URL] = []
     private(set) var recents: [RecentItem] = []
+    private(set) var remoteRecents: [RemoteRecent] = []
 
     private let defaults = UserDefaults.standard
     private var accessedFolders: [URL] = []
@@ -44,6 +54,10 @@ final class LibraryStore {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         if let data = defaults.data(forKey: "recents"), let items = try? JSONDecoder().decode([RecentItem].self, from: data) {
             recents = items
+        }
+        if let data = defaults.data(forKey: "remoteRecents"),
+           let items = try? JSONDecoder().decode([RemoteRecent].self, from: data) {
+            remoteRecents = items
         }
         reloadLocalFiles()
     }
@@ -84,6 +98,18 @@ final class LibraryStore {
         if recents.count > 30 { recents.removeLast(recents.count - 30) }
         if isFolder { accessedFolders.append(url) }
         save()
+    }
+
+    func noteOpenedRemote(_ url: URL, title: String) {
+        remoteRecents.removeAll { $0.url == url }
+        remoteRecents.insert(RemoteRecent(url: url, title: title, lastOpened: .now), at: 0)
+        if remoteRecents.count > 30 { remoteRecents.removeLast(remoteRecents.count - 30) }
+        if let data = try? JSONEncoder().encode(remoteRecents) { defaults.set(data, forKey: "remoteRecents") }
+    }
+
+    func remove(_ item: RemoteRecent) {
+        remoteRecents.removeAll { $0.id == item.id }
+        if let data = try? JSONEncoder().encode(remoteRecents) { defaults.set(data, forKey: "remoteRecents") }
     }
 
     func remove(_ item: RecentItem) {
@@ -135,6 +161,10 @@ final class Router {
 
     func open(_ ref: DocumentRef) {
         path.append(Route.document(ref))
+    }
+
+    func openWeb(_ url: URL) {
+        path.append(Route.web(url))
     }
 
     func openFolder(_ url: URL) {

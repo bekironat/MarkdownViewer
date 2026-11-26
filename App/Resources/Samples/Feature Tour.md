@@ -11,6 +11,7 @@ A quick tour of everything **Markdown Viewer** renders natively — no web views
   - [State diagram](#state-diagram)
   - [Pie chart](#pie-chart)
 - [Lists, quotes and callouts](#lists-quotes-and-callouts)
+- [Links to the web](#links-to-the-web)
 
 ---
 
@@ -177,3 +178,19 @@ gantt
     section Example
     Task :a1, 2026-01-01, 3d
 ```
+
+## Links to the Web
+
+Markdown on the web opens right here in the reader, and its own links keep working:
+
+- [The Swift README on GitHub](https://github.com/swiftlang/swift/blob/main/README.md): a GitHub file page
+- [Swift Evolution](https://github.com/swiftlang/swift-evolution): a repository opens its README
+
+Everything else opens in the built-in web viewer:
+
+- [swift.org](https://www.swift.org): a web page
+- [A sample PDF](https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf)
+- [A short video](https://developer.mozilla.org/shared-assets/videos/flower.mp4)
+
+> [!TIP]
+> To open any Markdown URL, tap **+** › **Open URL…** in the library. Documents you've read from the web are listed under *From the Web* and stay readable offline.
