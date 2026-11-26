@@ -110,6 +110,19 @@ struct BlockParsingTests {
         #expect(doc.anchors["inline"] == 1)
     }
 
+    @Test func anchorLineDoesNotSwallowTheNextHeading() {
+        let doc = MarkdownParser.parse("""
+        <a id="week-01"></a>
+        ### Week 01 — Layout
+
+        Body.
+        """)
+        #expect(doc.blocks.count == 3)
+        #expect(doc.anchors["week-01"] == 0)
+        #expect(doc.outline.map(\.title) == ["Week 01 — Layout"])
+        #expect(doc.outline.first?.blockIndex == 1)
+    }
+
     @Test func thematicBreakVersusSetext() {
         let doc = MarkdownParser.parse("text\n\n---\n\n* * *")
         #expect(doc.blocks.count == 3)

@@ -260,9 +260,13 @@ struct BlockParser {
                     flush(&blocks, &paragraph, &self)
                     var htmlLines: [String] = []
                     let isComment = trimmed.hasPrefix("<!--")
+                    // `<a id="x"></a>` on its own line is an anchor, not the start of a raw HTML block:
+                    // a heading or paragraph on the next line is still Markdown.
+                    let isAnchor = HTMLSupport.tagName(in: trimmed) == "a"
                     while i < lines.endIndex {
                         let l = lines[i]
                         if !isComment, l.isBlankLine { break }
+                        if isAnchor, !htmlLines.isEmpty, !l.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix("<") { break }
                         htmlLines.append(l)
                         i += 1
                         if isComment, l.contains("-->") { break }
