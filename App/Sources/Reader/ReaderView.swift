@@ -1,0 +1,315 @@
+import MarkdownCore
+import SwiftUI
+
+struct ScrollRequest: Equatable {
+    let block: Int
+    let animated: Bool
+    let token = UUID()
+}
+
+struct ReaderView: View {
+    let ref: DocumentRef
+
+    @Environment(AppSettings.self) private var settings
+    @Environment(LibraryStore.self) private var library
+    @Environment(Router.self) private var router
+    @Environment(\.openURL) private var systemOpenURL
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var model = DocumentModel()
+    @State private var scrollRequest: ScrollRequest?
+    /// Reference type so scroll updates don't re-render the whole reader; only the outline observes it.
+    @State private var position = ScrollPositionTracker()
+    @State private var backStack: [Int] = []
+    @State private var showOutline = false
+    @State private var findVisible = false
+    @State private var findQuery = ""
+    @State private var activeSearchTerm = ""
+    @State private var matches: [Int] = []
+    @State private var matchIndex = 0
+    @State private var linkError: String?
+
+    var body: some View {
+        content
+            .navigationTitle(model.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { toolbar }
+            .inspector(isPresented: $showOutline) {
+                if showOutline {
+                    OutlineView(items: model.document.outline, position: position,
+                                onSelect: { item in
+                                    jump(to: item.blockIndex, recordHistory: true)
+                                    if sizeClass == .compact { showOutline = false }
+                                },
+                                onClose: sizeClass == .compact ? { showOutline = false } : nil)
+                    .inspectorColumnWidth(min: 260, ideal: 320, max: 420)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if findVisible {
+                    FindBar(query: $findQuery, matchCount: matches.count, matchIndex: matchIndex,
+                            onSubmit: runSearch, onPrevious: { stepMatch(-1) }, onNext: { stepMatch(1) },
+                            onClose: closeFind)
+                }
+            }
+            .overlay(alignment: .bottomLeading) { backButton }
+            .task(id: ref) { await load() }
+            .onDisappear { ReadingPositions.save(position.topBlock, for: ref.url) }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { ReadingPositions.save(position.topBlock, for: ref.url) }
+            }
+            .onChange(of: findQuery) { _, newValue in
+                if newValue.isEmpty { matches = []; activeSearchTerm = "" }
+            }
+            .alert("Can't Open Link", isPresented: Binding(get: { linkError != nil }, set: { if !$0 { linkError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(linkError ?? "")
+            }
+            .environment(\.openURL, OpenURLAction(handler: handleLink))
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.state {
+        case .loading:
+            ProgressView("Loading…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let message):
+            ContentUnavailableView("Couldn't Open File", systemImage: "exclamationmark.triangle", description: Text(message))
+        case .loaded:
+            documentScroll
+        }
+    }
+
+    private var documentScroll: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(Array(model.document.blocks.enumerated()), id: \.offset) { index, block in
+                        BlockView(block: block)
+                            .id(index)
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, sizeClass == .regular ? 32 : 18)
+                .padding(.vertical, 16)
+                .frame(maxWidth: 900)
+                .frame(maxWidth: .infinity)
+            }
+            .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { visible in
+                if let first = visible.min(), first != position.topBlock { position.topBlock = first }
+            }
+            .environment(\.renderContext, RenderContext(
+                baseURL: ref.url,
+                searchTerm: activeSearchTerm,
+                wrapCode: settings.wrapCode,
+                showLineNumbers: settings.showLineNumbers))
+            .dynamicTypeSize(settings.dynamicTypeSize)
+            .onChange(of: scrollRequest) { _, request in
+                guard let request else { return }
+                if request.animated {
+                    withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(request.block, anchor: .top) }
+                } else {
+                    proxy.scrollTo(request.block, anchor: .top)
+                    // Lazy stacks estimate heights for unrendered rows; settle on the target once laid out.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(120))
+                        proxy.scrollTo(request.block, anchor: .top)
+                    }
+                }
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button {
+                findVisible.toggle()
+                if !findVisible { closeFind() }
+            } label: {
+                Image(systemName: "magnifyingglass")
+            }
+            .accessibilityLabel("Find in document")
+            .keyboardShortcut("f", modifiers: .command)
+
+            Menu {
+                Button { settings.decreaseText() } label: { Label("Smaller Text", systemImage: "textformat.size.smaller") }
+                Button { settings.increaseText() } label: { Label("Larger Text", systemImage: "textformat.size.larger") }
+                @Bindable var settings = settings
+                Toggle(isOn: $settings.wrapCode) { Label("Wrap Code", systemImage: "text.word.spacing") }
+                Toggle(isOn: $settings.showLineNumbers) { Label("Line Numbers", systemImage: "list.number") }
+                Divider()
+                Button { jump(to: 0, recordHistory: true) } label: { Label("Go to Top", systemImage: "arrow.up.to.line") }
+                ShareLink(item: ref.url) { Label("Share File", systemImage: "square.and.arrow.up") }
+            } label: {
+                Image(systemName: "textformat.size")
+            }
+            .accessibilityLabel("Display options")
+
+            Button { showOutline.toggle() } label: {
+                Image(systemName: "list.bullet.indent")
+            }
+            .accessibilityLabel("Table of contents")
+            .disabled(model.document.outline.isEmpty)
+        }
+    }
+
+    @ViewBuilder
+    private var backButton: some View {
+        if let last = backStack.last {
+            Button {
+                backStack.removeLast()
+                jump(to: last, recordHistory: false)
+            } label: {
+                Label("Back", systemImage: "arrow.uturn.backward")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.hairline))
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 16)
+            .padding(.bottom, findVisible ? 64 : 16)
+            .transition(.scale.combined(with: .opacity))
+            .accessibilityLabel("Back to previous position")
+        }
+    }
+
+    // MARK: Actions
+
+    private func load() async {
+        await model.load(ref.url)
+        guard case .loaded = model.state else { return }
+        if let fragment = ref.fragment, let index = model.blockIndex(forAnchor: fragment) {
+            jump(to: index, recordHistory: false)
+        } else if let saved = ReadingPositions.load(ref.url), saved < model.document.blocks.count {
+            jump(to: saved, recordHistory: false)
+        }
+    }
+
+    private func jump(to block: Int, recordHistory: Bool) {
+        if recordHistory, let top = position.topBlock, top != block {
+            backStack.append(top)
+            if backStack.count > 50 { backStack.removeFirst() }
+        }
+        scrollRequest = ScrollRequest(block: block, animated: false)
+    }
+
+    private func handleLink(_ url: URL) -> OpenURLAction.Result {
+        guard let destination = InternalLink.destination(from: url) else {
+            return .systemAction(url)
+        }
+        // Same-document anchor.
+        if destination.hasPrefix("#") {
+            let anchor = String(destination.dropFirst())
+            if let index = model.blockIndex(forAnchor: anchor) {
+                withAnimation(.snappy) { jump(to: index, recordHistory: true) }
+            } else {
+                linkError = "There's no section named “\(anchor)” in this document."
+            }
+            return .handled
+        }
+        // Relative file link, optionally with a fragment.
+        var path = destination
+        var fragment: String?
+        if let hash = destination.firstIndex(of: "#") {
+            fragment = String(destination[destination.index(after: hash)...])
+            path = String(destination[..<hash])
+        }
+        let decoded = path.removingPercentEncoding ?? path
+        let target = URL(fileURLWithPath: decoded, relativeTo: ref.url.deletingLastPathComponent()).standardizedFileURL
+        if target.standardizedFileURL.path == ref.url.standardizedFileURL.path {
+            if let fragment, let index = model.blockIndex(forAnchor: fragment) { jump(to: index, recordHistory: true) }
+            return .handled
+        }
+        if LibraryStore.markdownExtensions.contains(target.pathExtension.lowercased()) {
+            if FileManager.default.isReadableFile(atPath: target.path) {
+                router.open(DocumentRef(url: target, fragment: fragment))
+            } else {
+                linkError = "“\(target.lastPathComponent)” isn't accessible. Open its folder with + in the library to follow links between files."
+            }
+            return .handled
+        }
+        if FileManager.default.fileExists(atPath: target.path) {
+            return .systemAction(target)
+        }
+        linkError = "Couldn't find “\(decoded)”."
+        return .handled
+    }
+
+    private func runSearch() {
+        matches = model.search(findQuery)
+        activeSearchTerm = matches.isEmpty ? "" : SearchText.fold(findQuery.trimmingCharacters(in: .whitespaces))
+        guard !matches.isEmpty else { return }
+        let start = position.topBlock ?? 0
+        matchIndex = matches.firstIndex(where: { $0 >= start }) ?? 0
+        jump(to: matches[matchIndex], recordHistory: false)
+    }
+
+    private func stepMatch(_ delta: Int) {
+        if matches.isEmpty || activeSearchTerm != SearchText.fold(findQuery.trimmingCharacters(in: .whitespaces)) { runSearch(); return }
+        matchIndex = (matchIndex + delta + matches.count) % matches.count
+        jump(to: matches[matchIndex], recordHistory: false)
+    }
+
+    private func closeFind() {
+        findVisible = false
+        findQuery = ""
+        matches = []
+        activeSearchTerm = ""
+    }
+}
+
+struct FindBar: View {
+    @Binding var query: String
+    let matchCount: Int
+    let matchIndex: Int
+    let onSubmit: () -> Void
+    let onPrevious: () -> Void
+    let onNext: () -> Void
+    let onClose: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Find in document", text: $query)
+                    .focused($focused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .onSubmit(onSubmit)
+                if !query.isEmpty {
+                    Text(matchCount == 0 ? "0" : "\(matchIndex + 1)/\(matchCount)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+
+            Button(action: onPrevious) { Image(systemName: "chevron.up") }
+                .disabled(query.isEmpty)
+                .accessibilityLabel("Previous match")
+            Button(action: onNext) { Image(systemName: "chevron.down") }
+                .disabled(query.isEmpty)
+                .accessibilityLabel("Next match")
+            Button("Done", action: onClose)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .onAppear { focused = true }
+    }
+}
+
+@MainActor
+@Observable
+final class ScrollPositionTracker {
+    var topBlock: Int?
+}

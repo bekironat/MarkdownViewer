@@ -1,0 +1,209 @@
+import Foundation
+
+/// Generates heading anchors the way GitHub does, so `[x](#2-variables--constants)` links work.
+public struct Slugger: Sendable {
+    private var seen: [String: Int] = [:]
+
+    public init() {}
+
+    public mutating func slug(for text: String) -> String {
+        let base = Self.baseSlug(text)
+        if let count = seen[base] {
+            seen[base] = count + 1
+            let candidate = "\(base)-\(count)"
+            seen[candidate] = seen[candidate] ?? 1
+            return candidate
+        }
+        seen[base] = 1
+        return base
+    }
+
+    public static func baseSlug(_ text: String) -> String {
+        var out = String.UnicodeScalarView()
+        for scalar in text.lowercased().unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .nonspacingMark, .spacingMark, .enclosingMark,
+                 .decimalNumber, .letterNumber, .otherNumber,
+                 .connectorPunctuation:
+                out.append(scalar)
+            default:
+                if scalar == " " { out.append("-") } else if scalar == "-" { out.append(scalar) }
+            }
+        }
+        return String(out)
+    }
+}
+
+enum HTMLSupport {
+    /// Tags we recognise as HTML. Anything else in angle brackets (e.g. `Array<Float>`) stays literal text.
+    static let knownTags: Set<String> = [
+        "a", "abbr", "b", "big", "blockquote", "br", "center", "cite", "code", "dd", "del", "details", "div",
+        "dl", "dt", "em", "figcaption", "figure", "font", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img",
+        "ins", "kbd", "li", "mark", "ol", "p", "picture", "pre", "q", "s", "samp", "section", "small", "source",
+        "span", "strike", "strong", "sub", "summary", "sup", "table", "tbody", "td", "th", "thead", "tr", "tt",
+        "u", "ul", "var", "video",
+    ]
+
+    static let blockTags: Set<String> = [
+        "a", "blockquote", "center", "details", "div", "dl", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
+        "img", "ol", "p", "picture", "pre", "section", "summary", "table", "ul", "video", "br",
+    ]
+
+    static func isBlockStart(_ line: Substring) -> Bool {
+        if line.hasPrefix("<!--") { return true }
+        guard let name = tagName(in: line) else { return false }
+        return blockTags.contains(name)
+    }
+
+    /// The lower-cased tag name if `text` starts with an opening or closing tag.
+    static func tagName(in text: Substring) -> String? {
+        var s = text
+        guard s.first == "<" else { return nil }
+        s = s.dropFirst()
+        if s.first == "/" { s = s.dropFirst() }
+        let name = s.prefix(while: { $0.isLetter || $0.isNumber })
+        guard let first = name.first, first.isLetter else { return nil }
+        let after = s.dropFirst(name.count).first
+        guard after == nil || after == " " || after == ">" || after == "/" || after == "\n" else { return nil }
+        return name.lowercased()
+    }
+
+    static func attribute(_ name: String, in tag: String) -> String? {
+        let pattern = "\\b\(name)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = tag as NSString
+        guard let match = regex.firstMatch(in: tag, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        for group in 1...3 {
+            let r = match.range(at: group)
+            if r.location != NSNotFound { return ns.substring(with: r) }
+        }
+        return nil
+    }
+
+    /// Names from `<a id="…">` / `<a name="…">` and `id` attributes on any tag.
+    static func anchorNames(in html: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: "<[A-Za-z][^>]*>", options: []) else { return [] }
+        let ns = html as NSString
+        var names: [String] = []
+        for match in regex.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+            let tag = ns.substring(with: match.range)
+            if let id = attribute("id", in: tag) { names.append(id) }
+            if tag.lowercased().hasPrefix("<a"), let name = attribute("name", in: tag) { names.append(name) }
+        }
+        return names
+    }
+
+    /// Visible text of an HTML fragment: tags removed, entities decoded.
+    static func visibleText(_ html: String) -> String {
+        var text = html
+        text = text.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
+        text = text.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
+        text = text.replacingOccurrences(of: "</?[A-Za-z][^>]*>", with: "", options: .regularExpression)
+        return Entities.decode(text).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+enum Entities {
+    static let named: [String: String] = [
+        "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{00A0}",
+        "copy": "©", "reg": "®", "trade": "™", "hellip": "…", "mdash": "—", "ndash": "–",
+        "larr": "←", "rarr": "→", "uarr": "↑", "darr": "↓", "harr": "↔", "times": "×", "divide": "÷",
+        "le": "≤", "ge": "≥", "ne": "≠", "plusmn": "±", "deg": "°", "middot": "·", "bull": "•",
+        "laquo": "«", "raquo": "»", "lsquo": "‘", "rsquo": "’", "ldquo": "“", "rdquo": "”",
+        "check": "✓", "infin": "∞", "sect": "§", "para": "¶", "euro": "€", "pound": "£", "yen": "¥",
+        "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "lambda": "λ", "mu": "μ", "pi": "π",
+        "sigma": "σ", "omega": "ω", "Delta": "Δ", "Sigma": "Σ", "Omega": "Ω",
+    ]
+
+    /// Decodes an entity body (without `&` and `;`), e.g. `amp`, `#39`, `#x1F600`.
+    static func decode(entity body: String) -> String? {
+        if body.hasPrefix("#") {
+            let digits = body.dropFirst()
+            let value: UInt32?
+            if digits.first == "x" || digits.first == "X" {
+                value = UInt32(digits.dropFirst(), radix: 16)
+            } else {
+                value = UInt32(digits)
+            }
+            guard let v = value, let scalar = Unicode.Scalar(v == 0 ? 0xFFFD : v) else { return nil }
+            return String(Character(scalar))
+        }
+        return named[body]
+    }
+
+    static func decode(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        var out = ""
+        var i = text.startIndex
+        while i < text.endIndex {
+            if text[i] == "&", let semi = text[i...].prefix(34).firstIndex(of: ";") {
+                let body = String(text[text.index(after: i)..<semi])
+                if let decoded = decode(entity: body) {
+                    out += decoded
+                    i = text.index(after: semi)
+                    continue
+                }
+            }
+            out.append(text[i])
+            i = text.index(after: i)
+        }
+        return out
+    }
+}
+
+/// Converts raw blocks into final blocks by running the inline parser on their text.
+struct BlockConverter {
+    let inlineParser: InlineParser
+
+    mutating func convert(_ raw: RawBlock, slugger: inout Slugger) -> MarkdownBlock {
+        switch raw {
+        case .heading(let level, let text):
+            let content = inlineParser.parse(text)
+            return .heading(level: level, content: content, anchor: slugger.slug(for: content.plainText))
+        case .paragraph(let text):
+            return .paragraph(inlineParser.parse(text))
+        case .code(let language, let code):
+            return .codeBlock(language: language, code: code)
+        case .quote(let children):
+            var blocks = children.map { convert($0, slugger: &slugger) }
+            var callout: Callout?
+            if case .paragraph(let inlines)? = blocks.first,
+               case .text(let first)? = inlines.first,
+               let detected = Self.callout(from: first) {
+                callout = detected.callout
+                var rest = Array(inlines.dropFirst())
+                if detected.remainder.isEmpty {
+                    if case .softBreak? = rest.first { rest.removeFirst() }
+                    if case .lineBreak? = rest.first { rest.removeFirst() }
+                } else {
+                    rest.insert(.text(detected.remainder), at: 0)
+                }
+                if rest.isEmpty { blocks.removeFirst() } else { blocks[0] = .paragraph(rest) }
+            }
+            return .blockQuote(blocks, callout: callout)
+        case .list(let ordered, let start, let tight, let items):
+            let converted = items.map { item in
+                MarkdownListItem(checkbox: item.checkbox, blocks: item.blocks.map { convert($0, slugger: &slugger) })
+            }
+            return .list(MarkdownList(ordered: ordered, start: start, tight: tight, items: converted))
+        case .table(let alignments, let header, let rows):
+            return .table(MarkdownTable(
+                alignments: alignments,
+                header: header.map { inlineParser.parse($0) },
+                rows: rows.map { $0.map { inlineParser.parse($0) } }
+            ))
+        case .thematicBreak:
+            return .thematicBreak
+        case .html(let html):
+            return .html(html)
+        }
+    }
+
+    private static func callout(from text: String) -> (callout: Callout, remainder: String)? {
+        guard text.hasPrefix("[!"), let close = text.firstIndex(of: "]") else { return nil }
+        let name = text[text.index(text.startIndex, offsetBy: 2)..<close].lowercased()
+        guard let callout = Callout(rawValue: name) else { return nil }
+        return (callout, text[text.index(after: close)...].trimmingCharacters(in: .whitespaces))
+    }
+}

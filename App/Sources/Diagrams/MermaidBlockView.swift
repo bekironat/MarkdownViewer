@@ -1,0 +1,268 @@
+import Charts
+import MarkdownCore
+import SwiftUI
+
+enum DiagramLayout {
+    case flowchart(FlowchartLayout, name: String)
+    case sequence(SequenceLayout)
+    case pie(PieDiagram)
+    case unsupported(String)
+
+    var size: CGSize? {
+        switch self {
+        case .flowchart(let l, _): l.size
+        case .sequence(let l): l.size
+        default: nil
+        }
+    }
+
+    var kindName: String {
+        switch self {
+        case .flowchart(_, let name): name
+        case .sequence: "Sequence diagram"
+        case .pie: "Pie chart"
+        case .unsupported(let kind): kind
+        }
+    }
+}
+
+@MainActor
+final class DiagramCache {
+    static let shared = DiagramCache()
+    private var storage: [String: DiagramLayout] = [:]
+
+    func layout(for source: String) -> DiagramLayout {
+        if let cached = storage[source] { return cached }
+        let layout: DiagramLayout
+        switch MermaidParser.parse(source) {
+        case .flowchart(let f):
+            let isState = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("statediagram")
+            layout = .flowchart(FlowchartLayout.make(f), name: isState ? "State diagram" : "Flowchart")
+        case .sequence(let s): layout = .sequence(SequenceLayout.make(s))
+        case .pie(let p): layout = .pie(p)
+        case .unsupported(let kind): layout = .unsupported(kind)
+        }
+        storage[source] = layout
+        return layout
+    }
+}
+
+struct MermaidBlockView: View {
+    let source: String
+    @State private var showSource = false
+    @State private var fullScreen = false
+
+    var body: some View {
+        let layout = DiagramCache.shared.layout(for: source)
+        VStack(alignment: .leading, spacing: 0) {
+            header(layout)
+            Rectangle().fill(Color.hairline.opacity(0.6)).frame(height: 1)
+            Group {
+                if showSource {
+                    ScrollView(.horizontal) {
+                        Text(source)
+                            .font(.system(.footnote, design: .monospaced))
+                            .textSelection(.enabled)
+                            .fixedSize()
+                            .padding(12)
+                    }
+                } else {
+                    content(layout)
+                }
+            }
+        }
+        .background(Color.codeBackground.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.hairline.opacity(0.5)))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .fullScreenCover(isPresented: $fullScreen) {
+            DiagramViewer(layout: layout, title: layout.kindName)
+        }
+    }
+
+    private func header(_ layout: DiagramLayout) -> some View {
+        HStack(spacing: 14) {
+            Label(layout.kindName, systemImage: "point.3.connected.trianglepath.dotted")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button(showSource ? "Diagram" : "Source") { showSource.toggle() }
+                .font(.caption)
+            if layout.size != nil {
+                Button {
+                    fullScreen = true
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                }
+                .font(.caption)
+                .accessibilityLabel("Open diagram full screen")
+            }
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.codeHeader)
+    }
+
+    @ViewBuilder
+    private func content(_ layout: DiagramLayout) -> some View {
+        switch layout {
+        case .flowchart, .sequence:
+            let size = layout.size ?? .zero
+            FittedDiagram(layout: layout, size: size)
+                .padding(10)
+                .contentShape(Rectangle())
+                .onTapGesture { fullScreen = true }
+        case .pie(let pie):
+            PieDiagramView(pie: pie).padding(12)
+        case .unsupported(let kind):
+            VStack(alignment: .leading, spacing: 8) {
+                Label("“\(kind)” diagrams aren't drawn natively yet. Showing the source instead.", systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                ScrollView(.horizontal) {
+                    Text(source)
+                        .font(.system(.footnote, design: .monospaced))
+                        .fixedSize()
+                }
+            }
+            .padding(12)
+        }
+    }
+}
+
+/// Scales a diagram down to the available width (never up) and draws it crisply at that scale.
+struct FittedDiagram: View {
+    let layout: DiagramLayout
+    let size: CGSize
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(size.width / max(size.height, 1), contentMode: .fit)
+            .frame(maxWidth: size.width)
+            .frame(maxWidth: .infinity)
+            .overlay {
+                GeometryReader { geo in
+                    let scale = min(1, geo.size.width / max(size.width, 1))
+                    DiagramCanvas(layout: layout, scale: scale)
+                        .frame(width: size.width * scale, height: size.height * scale)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+    }
+}
+
+struct DiagramCanvas: View {
+    let layout: DiagramLayout
+    var scale: CGFloat = 1
+
+    var body: some View {
+        Canvas { context, _ in
+            context.scaleBy(x: scale, y: scale)
+            switch layout {
+            case .flowchart(let l, _): FlowchartRenderer.draw(l, in: &context)
+            case .sequence(let l): SequenceRenderer.draw(l, in: &context)
+            default: break
+            }
+        }
+        .accessibilityLabel(layout.kindName)
+    }
+}
+
+/// Full-screen viewer with pinch-to-zoom and panning.
+struct DiagramViewer: View {
+    let layout: DiagramLayout
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var zoom: CGFloat = 1
+    @State private var baseZoom: CGFloat = 1
+    @State private var didFit = false
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { geo in
+                let size = layout.size ?? .zero
+                ScrollView([.horizontal, .vertical]) {
+                    DiagramCanvas(layout: layout, scale: zoom)
+                        .frame(width: size.width * zoom, height: size.height * zoom)
+                        .frame(minWidth: geo.size.width, minHeight: geo.size.height)
+                }
+                .gesture(
+                    MagnifyGesture()
+                        .onChanged { zoom = min(max(baseZoom * $0.magnification, 0.2), 5) }
+                        .onEnded { _ in baseZoom = zoom }
+                )
+                .onTapGesture(count: 2) {
+                    withAnimation(.snappy) {
+                        let fit = fitScale(size, in: geo.size)
+                        zoom = abs(zoom - fit) < 0.01 ? max(fit * 2, 1.5) : fit
+                        baseZoom = zoom
+                    }
+                }
+                .onAppear {
+                    guard !didFit else { return }
+                    didFit = true
+                    zoom = fitScale(size, in: geo.size)
+                    baseZoom = zoom
+                }
+            }
+            .background(Color(uiColor: .systemBackground))
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button { setZoom(zoom / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
+                    Text("\(Int(zoom * 100))%").monospacedDigit().font(.footnote)
+                    Button { setZoom(zoom * 1.25) } label: { Image(systemName: "plus.magnifyingglass") }
+                }
+            }
+        }
+    }
+
+    private func setZoom(_ value: CGFloat) {
+        withAnimation(.snappy) {
+            zoom = min(max(value, 0.2), 5)
+            baseZoom = zoom
+        }
+    }
+
+    private func fitScale(_ content: CGSize, in container: CGSize) -> CGFloat {
+        guard content.width > 0, content.height > 0 else { return 1 }
+        return min(container.width / content.width, container.height / content.height, 2) * 0.95
+    }
+}
+
+struct PieDiagramView: View {
+    let pie: PieDiagram
+
+    var body: some View {
+        let total = pie.slices.map(\.value).reduce(0, +)
+        VStack(alignment: .leading, spacing: 10) {
+            if let title = pie.title {
+                Text(title).font(.headline)
+            }
+            Chart(Array(pie.slices.enumerated()), id: \.offset) { _, slice in
+                SectorMark(angle: .value("Value", slice.value), angularInset: 1.5)
+                    .cornerRadius(3)
+                    .foregroundStyle(by: .value("Label", legendLabel(slice)))
+                    .annotation(position: .overlay) {
+                        if total > 0, slice.value / total >= 0.06 {
+                            Text("\(Int((slice.value / total * 100).rounded()))%")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+            }
+            .chartLegend(position: .trailing, alignment: .center)
+            .frame(height: 220)
+        }
+    }
+
+    private func legendLabel(_ slice: PieSlice) -> String {
+        guard pie.showData else { return slice.label }
+        let value = slice.value.rounded() == slice.value ? String(Int(slice.value)) : String(slice.value)
+        return "\(slice.label) [\(value)]"
+    }
+}

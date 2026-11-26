@@ -1,0 +1,56 @@
+import SwiftUI
+import UIKit
+
+struct ImageBlockView: View {
+    let source: String
+    let alt: String
+    @Environment(\.renderContext) private var context
+
+    var body: some View {
+        Group {
+            if let url = remoteURL {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image): image.resizable().scaledToFit()
+                    case .failure: placeholder(icon: "photo.badge.exclamationmark")
+                    default: ProgressView().frame(maxWidth: .infinity, minHeight: 80)
+                    }
+                }
+            } else if let image = localImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: image.size.width)
+            } else {
+                placeholder(icon: "photo")
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+    }
+
+    private var remoteURL: URL? {
+        guard let url = URL(string: source), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        return url
+    }
+
+    private var localImage: UIImage? {
+        if source.hasPrefix("data:"), let comma = source.firstIndex(of: ","),
+           let data = Data(base64Encoded: String(source[source.index(after: comma)...])) {
+            return UIImage(data: data)
+        }
+        let path = source.removingPercentEncoding ?? source
+        guard let base = context.baseURL else { return nil }
+        let url = URL(fileURLWithPath: path, relativeTo: base.deletingLastPathComponent()).standardizedFileURL
+        return UIImage(contentsOfFile: url.path)
+    }
+
+    private func placeholder(icon: String) -> some View {
+        Label(alt.isEmpty ? source : alt, systemImage: icon)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: 6))
+    }
+}

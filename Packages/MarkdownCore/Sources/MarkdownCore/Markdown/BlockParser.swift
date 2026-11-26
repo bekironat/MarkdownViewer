@@ -1,0 +1,644 @@
+import Foundation
+
+/// Entry point: turns Markdown source into a `MarkdownDocument`.
+///
+/// Supports CommonMark block structure (ATX/setext headings, fenced and indented code,
+/// block quotes, nested lists, thematic breaks, HTML blocks, link reference definitions)
+/// plus the GitHub extensions used by real-world docs: tables, task lists, strikethrough,
+/// autolinks, alerts (`> [!NOTE]`) and GitHub-compatible heading anchors.
+public enum MarkdownParser {
+    public static func parse(_ source: String) -> MarkdownDocument {
+        let lines = normalizeLines(source)
+        var blockParser = BlockParser()
+        let raw = blockParser.parseBlocks(lines[...])
+        let inlineParser = InlineParser(references: blockParser.references)
+        var slugger = Slugger()
+        var converter = BlockConverter(inlineParser: inlineParser)
+        var blocks: [MarkdownBlock] = []
+        var anchors: [String: Int] = [:]
+        var outline: [OutlineItem] = []
+        blocks.reserveCapacity(raw.count)
+
+        for rawBlock in raw {
+            let index = blocks.count
+            let block = converter.convert(rawBlock, slugger: &slugger)
+            blocks.append(block)
+            collectAnchors(in: block, index: index, anchors: &anchors, outline: &outline)
+        }
+        return MarkdownDocument(blocks: blocks, anchors: anchors, outline: outline)
+    }
+
+    static func normalizeLines(_ source: String) -> [String] {
+        var text = source
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        return text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { expandLeadingTabs(String($0)) }
+    }
+
+    static func expandLeadingTabs(_ line: String) -> String {
+        guard line.contains("\t") else { return line }
+        var out = ""
+        var column = 0
+        var index = line.startIndex
+        while index < line.endIndex {
+            let ch = line[index]
+            if ch == "\t" {
+                let width = 4 - column % 4
+                out += String(repeating: " ", count: width)
+                column += width
+            } else if ch == " " {
+                out.append(ch)
+                column += 1
+            } else {
+                break
+            }
+            index = line.index(after: index)
+        }
+        return out + line[index...]
+    }
+
+    private static func collectAnchors(
+        in block: MarkdownBlock, index: Int,
+        anchors: inout [String: Int], outline: inout [OutlineItem]
+    ) {
+        switch block {
+        case .heading(let level, let content, let anchor):
+            if anchors[anchor] == nil { anchors[anchor] = index }
+            outline.append(OutlineItem(level: level, title: content.plainText, anchor: anchor, blockIndex: index))
+            collectInlineAnchors(content, index: index, anchors: &anchors)
+        case .paragraph(let content):
+            collectInlineAnchors(content, index: index, anchors: &anchors)
+        case .blockQuote(let blocks, _):
+            for b in blocks { collectAnchors(in: b, index: index, anchors: &anchors, outline: &outline) }
+        case .list(let list):
+            for item in list.items {
+                for b in item.blocks { collectAnchors(in: b, index: index, anchors: &anchors, outline: &outline) }
+            }
+        case .html(let html):
+            for name in HTMLSupport.anchorNames(in: html) where anchors[name] == nil {
+                anchors[name] = index
+            }
+        case .table, .codeBlock, .thematicBreak:
+            break
+        }
+    }
+
+    private static func collectInlineAnchors(_ inlines: [MarkdownInline], index: Int, anchors: inout [String: Int]) {
+        for inline in inlines {
+            switch inline {
+            case .anchor(let name): if anchors[name] == nil { anchors[name] = index }
+            case .emphasis(let c), .strong(let c), .strikethrough(let c), .link(_, _, let c):
+                collectInlineAnchors(c, index: index, anchors: &anchors)
+            default: break
+            }
+        }
+    }
+}
+
+// MARK: - Raw block tree (before inline parsing)
+
+indirect enum RawBlock {
+    case heading(level: Int, text: String)
+    case paragraph(String)
+    case code(language: String?, code: String)
+    case quote([RawBlock])
+    case list(ordered: Bool, start: Int, tight: Bool, items: [(checkbox: Bool?, blocks: [RawBlock])])
+    case table(alignments: [TableAlignment], header: [String], rows: [[String]])
+    case thematicBreak
+    case html(String)
+}
+
+struct LinkReference: Sendable {
+    var destination: String
+    var title: String?
+}
+
+// MARK: - Block parser
+
+struct BlockParser {
+    var references: [String: LinkReference] = [:]
+
+    mutating func parseBlocks(_ lines: ArraySlice<String>) -> [RawBlock] {
+        var blocks: [RawBlock] = []
+        var paragraph: [String] = []
+        var i = lines.startIndex
+
+        func flush(_ blocks: inout [RawBlock], _ paragraph: inout [String], _ parser: inout BlockParser) {
+            guard !paragraph.isEmpty else { return }
+            let remaining = parser.extractReferences(from: paragraph)
+            if !remaining.isEmpty {
+                blocks.append(.paragraph(remaining.joined(separator: "\n")))
+            }
+            paragraph.removeAll()
+        }
+
+        while i < lines.endIndex {
+            let line = lines[i]
+            if line.isBlankLine {
+                flush(&blocks, &paragraph, &self)
+                i += 1
+                continue
+            }
+            let indent = line.leadingSpaces
+            let trimmed = line.droppingLeadingSpaces(indent)
+
+            // Indented code (cannot interrupt a paragraph).
+            if indent >= 4 {
+                if !paragraph.isEmpty {
+                    paragraph.append(String(trimmed))
+                    i += 1
+                    continue
+                }
+                var codeLines: [String] = []
+                while i < lines.endIndex, lines[i].isBlankLine || lines[i].leadingSpaces >= 4 {
+                    codeLines.append(String(lines[i].droppingLeadingSpaces(4)))
+                    i += 1
+                }
+                while codeLines.last?.isBlankLine == true { codeLines.removeLast() }
+                blocks.append(.code(language: nil, code: codeLines.joined(separator: "\n")))
+                continue
+            }
+
+            if let fence = Fence(trimmed) {
+                flush(&blocks, &paragraph, &self)
+                i += 1
+                var codeLines: [String] = []
+                while i < lines.endIndex {
+                    let l = lines[i]
+                    if fence.isClosing(l) { i += 1; break }
+                    codeLines.append(String(l.droppingLeadingSpaces(min(indent, l.leadingSpaces))))
+                    i += 1
+                }
+                blocks.append(.code(language: fence.language, code: codeLines.joined(separator: "\n")))
+                continue
+            }
+
+            if let (level, text) = Self.atxHeading(trimmed) {
+                flush(&blocks, &paragraph, &self)
+                blocks.append(.heading(level: level, text: text))
+                i += 1
+                continue
+            }
+
+            if !paragraph.isEmpty, let level = Self.setextLevel(trimmed) {
+                let remaining = extractReferences(from: paragraph)
+                paragraph.removeAll()
+                if !remaining.isEmpty {
+                    blocks.append(.heading(level: level, text: remaining.joined(separator: "\n").trimmingCharacters(in: .whitespaces)))
+                    i += 1
+                    continue
+                }
+                // Only references: fall through and treat the line normally.
+            }
+
+            if Self.isThematicBreak(trimmed) {
+                flush(&blocks, &paragraph, &self)
+                blocks.append(.thematicBreak)
+                i += 1
+                continue
+            }
+
+            if trimmed.hasPrefix(">") {
+                flush(&blocks, &paragraph, &self)
+                var quoteLines: [String] = []
+                var lastWasParagraphText = false
+                while i < lines.endIndex {
+                    let l = lines[i]
+                    let lIndent = l.leadingSpaces
+                    let lt = l.droppingLeadingSpaces(lIndent)
+                    if lIndent < 4, lt.hasPrefix(">") {
+                        var content = lt.dropFirst()
+                        if content.first == " " { content = content.dropFirst() }
+                        quoteLines.append(String(content))
+                        lastWasParagraphText = !String(content).isBlankLine
+                        i += 1
+                    } else if lastWasParagraphText, !l.isBlankLine, !Self.startsBlock(l) {
+                        quoteLines.append(l)  // lazy continuation
+                        i += 1
+                    } else {
+                        break
+                    }
+                }
+                blocks.append(.quote(parseBlocks(quoteLines[...])))
+                continue
+            }
+
+            if i + 1 < lines.endIndex, trimmed.contains("|"),
+               let alignments = Self.tableDelimiterRow(lines[i + 1]),
+               Self.splitTableRow(String(trimmed)).count == alignments.count {
+                flush(&blocks, &paragraph, &self)
+                let header = Self.splitTableRow(String(trimmed))
+                i += 2
+                var rows: [[String]] = []
+                while i < lines.endIndex, !lines[i].isBlankLine, !Self.startsBlock(lines[i]) || lines[i].contains("|") {
+                    var cells = Self.splitTableRow(lines[i].trimmingCharacters(in: .whitespaces))
+                    if cells.count < header.count { cells += Array(repeating: "", count: header.count - cells.count) }
+                    if cells.count > header.count { cells = Array(cells.prefix(header.count)) }
+                    rows.append(cells)
+                    i += 1
+                }
+                blocks.append(.table(alignments: alignments, header: header, rows: rows))
+                continue
+            }
+
+            if let marker = ListMarker(trimmed) {
+                // A list may interrupt a paragraph only if the item isn't empty
+                // and, for ordered lists, starts at 1.
+                let canInterrupt = !marker.isEmptyItem && (!marker.ordered || marker.number == 1)
+                if paragraph.isEmpty || canInterrupt {
+                    flush(&blocks, &paragraph, &self)
+                    blocks.append(parseList(lines, from: &i))
+                    continue
+                }
+            }
+
+            if trimmed.hasPrefix("<"), HTMLSupport.isBlockStart(trimmed) {
+                if paragraph.isEmpty || !trimmed.hasPrefix("<a") {
+                    flush(&blocks, &paragraph, &self)
+                    var htmlLines: [String] = []
+                    let isComment = trimmed.hasPrefix("<!--")
+                    while i < lines.endIndex {
+                        let l = lines[i]
+                        if !isComment, l.isBlankLine { break }
+                        htmlLines.append(l)
+                        i += 1
+                        if isComment, l.contains("-->") { break }
+                    }
+                    blocks.append(.html(htmlLines.joined(separator: "\n")))
+                    continue
+                }
+            }
+
+            paragraph.append(String(trimmed))
+            i += 1
+        }
+        flush(&blocks, &paragraph, &self)
+        return blocks
+    }
+
+    // MARK: Lists
+
+    private mutating func parseList(_ lines: ArraySlice<String>, from i: inout Int) -> RawBlock {
+        guard let first = ListMarker(lines[i].droppingLeadingSpaces(lines[i].leadingSpaces)) else {
+            return .paragraph(lines[i])
+        }
+        var items: [(checkbox: Bool?, blocks: [RawBlock])] = []
+        var tight = true
+        var blankBetweenItems = false
+
+        while i < lines.endIndex {
+            let line = lines[i]
+            let indent = line.leadingSpaces
+            guard indent < 4 else { break }
+            let trimmed = line.droppingLeadingSpaces(indent)
+            guard let marker = ListMarker(trimmed), marker.isSameType(as: first),
+                  !Self.isThematicBreak(trimmed) else { break }
+            if blankBetweenItems { tight = false }
+
+            let contentIndent = indent + marker.contentOffset
+            var itemLines: [String] = [String(trimmed.dropFirst(min(marker.contentOffset, trimmed.count)))]
+            i += 1
+            var previousBlank = false
+            var openFence: Fence? = Fence(Substring(itemLines[0]))
+            while i < lines.endIndex {
+                let l = lines[i]
+                if l.isBlankLine {
+                    itemLines.append("")
+                    previousBlank = true
+                    i += 1
+                    continue
+                }
+                let li = l.leadingSpaces
+                if li >= contentIndent {
+                    let content = String(l.droppingLeadingSpaces(contentIndent))
+                    itemLines.append(content)
+                    updateFence(&openFence, with: content)
+                    previousBlank = false
+                    i += 1
+                    continue
+                }
+                if let fence = openFence {
+                    // Inside an under-indented fenced block: keep going until it closes.
+                    itemLines.append(String(l.droppingLeadingSpaces(li)))
+                    if fence.isClosing(l) { openFence = nil }
+                    i += 1
+                    continue
+                }
+                if previousBlank { break }
+                if !Self.startsBlock(l) {
+                    itemLines.append(String(l.droppingLeadingSpaces(li)))  // lazy continuation
+                    i += 1
+                    continue
+                }
+                break
+            }
+            var trailingBlank = false
+            while itemLines.last?.isBlankLine == true {
+                itemLines.removeLast()
+                trailingBlank = true
+            }
+            blankBetweenItems = trailingBlank
+            if Self.hasInternalBlankLine(itemLines) { tight = false }
+
+            var checkbox: Bool?
+            if let firstLine = itemLines.first {
+                let lower = firstLine.lowercased()
+                if lower.hasPrefix("[ ] ") || lower == "[ ]" {
+                    checkbox = false
+                    itemLines[0] = String(firstLine.dropFirst(min(4, firstLine.count)))
+                } else if lower.hasPrefix("[x] ") || lower == "[x]" {
+                    checkbox = true
+                    itemLines[0] = String(firstLine.dropFirst(min(4, firstLine.count)))
+                }
+            }
+            items.append((checkbox, parseBlocks(itemLines[...])))
+        }
+        return .list(ordered: first.ordered, start: first.number, tight: tight, items: items)
+    }
+
+    private func updateFence(_ fence: inout Fence?, with line: String) {
+        if let f = fence {
+            if f.isClosing(line) { fence = nil }
+        } else {
+            fence = Fence(Substring(line).droppingLeadingSpaces(line.leadingSpaces))
+        }
+    }
+
+    private static func hasInternalBlankLine(_ lines: [String]) -> Bool {
+        var inFence: Fence?
+        var sawBlank = false
+        for line in lines {
+            if let f = inFence {
+                if f.isClosing(line) { inFence = nil }
+                continue
+            }
+            if line.isBlankLine { sawBlank = true; continue }
+            if sawBlank {
+                // A blank followed by a nested list only doesn't make the outer list loose in practice,
+                // but CommonMark says it does; follow CommonMark.
+                return true
+            }
+            inFence = Fence(Substring(line).droppingLeadingSpaces(line.leadingSpaces))
+        }
+        return false
+    }
+
+    // MARK: Link reference definitions
+
+    /// Removes `[label]: destination "title"` lines from the start of a paragraph.
+    mutating func extractReferences(from paragraph: [String]) -> [String] {
+        var lines = paragraph
+        while let first = lines.first, first.hasPrefix("["),
+              let ref = Self.parseReference(first) {
+            let key = Self.normalizeLabel(ref.label)
+            if references[key] == nil {
+                references[key] = LinkReference(destination: ref.destination, title: ref.title)
+            }
+            lines.removeFirst()
+        }
+        return lines
+    }
+
+    static func normalizeLabel(_ label: String) -> String {
+        label.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    private static func parseReference(_ line: String) -> (label: String, destination: String, title: String?)? {
+        guard let close = line.range(of: "]:") else { return nil }
+        let label = String(line[line.index(after: line.startIndex)..<close.lowerBound])
+        guard !label.isEmpty, !label.contains("]") else { return nil }
+        let rest = line[close.upperBound...].trimmingCharacters(in: .whitespaces)
+        guard !rest.isEmpty else { return nil }
+        var destination: String
+        var remainder: Substring
+        if rest.hasPrefix("<"), let end = rest.firstIndex(of: ">") {
+            destination = String(rest[rest.index(after: rest.startIndex)..<end])
+            remainder = rest[rest.index(after: end)...]
+        } else {
+            let end = rest.firstIndex(where: { $0 == " " }) ?? rest.endIndex
+            destination = String(rest[..<end])
+            remainder = rest[end...]
+        }
+        var title: String?
+        let t = remainder.trimmingCharacters(in: .whitespaces)
+        if t.count >= 2, let f = t.first, let l = t.last,
+           (f == "\"" && l == "\"") || (f == "'" && l == "'") || (f == "(" && l == ")") {
+            title = String(t.dropFirst().dropLast())
+        } else if !t.isEmpty {
+            return nil
+        }
+        destination = destination.trimmingCharacters(in: .whitespaces)
+        return (label, destination, title)
+    }
+
+    // MARK: Line classification
+
+    static func atxHeading(_ line: Substring) -> (Int, String)? {
+        var level = 0
+        var idx = line.startIndex
+        while idx < line.endIndex, line[idx] == "#", level < 7 {
+            level += 1
+            idx = line.index(after: idx)
+        }
+        guard (1...6).contains(level) else { return nil }
+        if idx < line.endIndex, line[idx] != " " { return nil }
+        var text = line[idx...].trimmingCharacters(in: .whitespaces)
+        // Closing sequence: trailing #s preceded by a space.
+        if let lastNonHash = text.lastIndex(where: { $0 != "#" }) {
+            let tail = text[text.index(after: lastNonHash)...]
+            if !tail.isEmpty, text[lastNonHash] == " " {
+                text = String(text[...lastNonHash]).trimmingCharacters(in: .whitespaces)
+            }
+        } else {
+            text = ""
+        }
+        return (level, text)
+    }
+
+    static func setextLevel(_ line: Substring) -> Int? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard let f = t.first, f == "=" || f == "-" else { return nil }
+        guard t.allSatisfy({ $0 == f }) else { return nil }
+        return f == "=" ? 1 : 2
+    }
+
+    static func isThematicBreak(_ line: Substring) -> Bool {
+        guard let f = line.first, f == "-" || f == "*" || f == "_" else { return false }
+        var count = 0
+        for ch in line {
+            if ch == f { count += 1 } else if ch != " " && ch != "\t" { return false }
+        }
+        return count >= 3
+    }
+
+    /// Whether a line starts a non-paragraph block (used to end lazy continuations).
+    static func startsBlock(_ line: String) -> Bool {
+        let indent = line.leadingSpaces
+        guard indent < 4 else { return false }
+        let t = line.droppingLeadingSpaces(indent)
+        return Fence(t) != nil
+            || atxHeading(t) != nil
+            || isThematicBreak(t)
+            || t.hasPrefix(">")
+            || ListMarker(t) != nil
+            || (t.hasPrefix("<") && HTMLSupport.isBlockStart(t) && !t.hasPrefix("<a"))
+    }
+
+    static func tableDelimiterRow(_ line: String) -> [TableAlignment]? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.contains("-"), t.allSatisfy({ "|:- ".contains($0) }) else { return nil }
+        guard t.contains("|") || t.contains(":") else { return nil }
+        let cells = splitTableRow(t)
+        guard !cells.isEmpty else { return nil }
+        var result: [TableAlignment] = []
+        for cell in cells {
+            let c = cell.trimmingCharacters(in: .whitespaces)
+            guard c.contains("-") else { return nil }
+            let left = c.hasPrefix(":"), right = c.hasSuffix(":")
+            result.append(left && right ? .center : left ? .left : right ? .right : .none)
+        }
+        return result
+    }
+
+    /// Splits a table row on unescaped pipes that aren't inside code spans.
+    static func splitTableRow(_ row: String) -> [String] {
+        var s = Substring(row.trimmingCharacters(in: .whitespaces))
+        if s.hasPrefix("|") { s = s.dropFirst() }
+        if s.hasSuffix("|") && !s.hasSuffix("\\|") { s = s.dropLast() }
+        var cells: [String] = []
+        var current = ""
+        var backticks = 0  // length of the open code span's backtick run, 0 if none
+        var i = s.startIndex
+        while i < s.endIndex {
+            let ch = s[i]
+            if ch == "\\", s.index(after: i) < s.endIndex, s[s.index(after: i)] == "|" {
+                current.append("|")
+                i = s.index(i, offsetBy: 2)
+                continue
+            }
+            if ch == "`" {
+                var run = 0
+                var j = i
+                while j < s.endIndex, s[j] == "`" { run += 1; j = s.index(after: j) }
+                if backticks == 0 {
+                    // Only open a span if a closing run exists later.
+                    if s[j...].contains(String(repeating: "`", count: run)) { backticks = run }
+                } else if run == backticks {
+                    backticks = 0
+                }
+                current += String(repeating: "`", count: run)
+                i = j
+                continue
+            }
+            if ch == "|", backticks == 0 {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            } else {
+                current.append(ch)
+            }
+            i = s.index(after: i)
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+}
+
+// MARK: - Fences and list markers
+
+struct Fence {
+    let character: Character
+    let length: Int
+    let language: String?
+
+    init?(_ line: Substring) {
+        guard let f = line.first, f == "`" || f == "~" else { return nil }
+        let run = line.prefix(while: { $0 == f }).count
+        guard run >= 3 else { return nil }
+        let info = line.dropFirst(run).trimmingCharacters(in: .whitespaces)
+        if f == "`", info.contains("`") { return nil }
+        character = f
+        length = run
+        let word = info.split(whereSeparator: { $0 == " " || $0 == "{" || $0 == "," }).first.map(String.init)
+        language = word.map { $0.lowercased() }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    func isClosing(_ line: String) -> Bool {
+        let indent = line.leadingSpaces
+        guard indent < 4 else { return false }
+        let t = line.droppingLeadingSpaces(indent)
+        let run = t.prefix(while: { $0 == character }).count
+        guard run >= length else { return false }
+        return t.dropFirst(run).allSatisfy { $0 == " " || $0 == "\t" }
+    }
+}
+
+struct ListMarker {
+    let ordered: Bool
+    let bullet: Character   // '-', '+', '*' or the ordered delimiter '.' / ')'
+    let number: Int
+    let contentOffset: Int
+    let isEmptyItem: Bool
+
+    init?(_ line: Substring) {
+        guard let first = line.first else { return nil }
+        var markerWidth: Int
+        if first == "-" || first == "+" || first == "*" {
+            ordered = false
+            bullet = first
+            number = 1
+            markerWidth = 1
+        } else if first.isASCII, first.isNumber {
+            let digits = line.prefix(while: { $0.isASCII && $0.isNumber })
+            guard digits.count <= 9 else { return nil }
+            let delimIndex = line.index(line.startIndex, offsetBy: digits.count)
+            guard delimIndex < line.endIndex, line[delimIndex] == "." || line[delimIndex] == ")" else { return nil }
+            ordered = true
+            bullet = line[delimIndex]
+            number = Int(digits) ?? 1
+            markerWidth = digits.count + 1
+        } else {
+            return nil
+        }
+        let rest = line.dropFirst(markerWidth)
+        if rest.isEmpty || rest.allSatisfy({ $0 == " " }) {
+            isEmptyItem = true
+            contentOffset = markerWidth + 1
+            return
+        }
+        guard rest.first == " " else { return nil }
+        isEmptyItem = false
+        let spaces = rest.prefix(while: { $0 == " " }).count
+        contentOffset = markerWidth + (spaces > 4 ? 1 : spaces)
+    }
+
+    func isSameType(as other: ListMarker) -> Bool {
+        ordered == other.ordered && bullet == other.bullet
+    }
+}
+
+// MARK: - String helpers
+
+extension StringProtocol {
+    var isBlankLine: Bool { allSatisfy { $0 == " " || $0 == "\t" } }
+
+    var leadingSpaces: Int {
+        var count = 0
+        for ch in self {
+            if ch == " " { count += 1 } else { break }
+        }
+        return count
+    }
+
+    func droppingLeadingSpaces(_ n: Int) -> SubSequence {
+        var idx = startIndex
+        var dropped = 0
+        while dropped < n, idx < endIndex, self[idx] == " " {
+            idx = index(after: idx)
+            dropped += 1
+        }
+        return self[idx...]
+    }
+}

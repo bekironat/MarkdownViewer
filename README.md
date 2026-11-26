@@ -1,0 +1,56 @@
+# Markdown Viewer (iOS / iPadOS)
+
+A fully native Markdown reader. It uses SwiftUI and Swift only: no web views and no third-party dependencies.
+
+## Features
+
+- **Markdown**: CommonMark blocks and inlines plus GitHub extensions: tables (with alignment), task lists, strikethrough, autolinks, footnote-style reference links, `> [!NOTE]` alerts, and inline HTML such as `<kbd>`, `<sub>`, `<sup>`, `<br>`, `<a id>`.
+- **Code**: syntax highlighting with Xcode-like light and dark themes. Supported languages are Swift, Rust, Kotlin, Java, C/C++/Obj-C/Metal, Python, JS/TS, Go, Bash, JSON, TOML, YAML, SQL, WAT, HTML/XML, CSS, Ruby, Dockerfile and diff. Code blocks also have a copy button, optional line wrapping and line numbers.
+- **Mermaid**, drawn natively with SwiftUI `Canvas` and Swift Charts:
+  - flowchart / graph (all node shapes, edge styles and labels, subgraphs, TD/LR/BT/RL)
+  - sequenceDiagram (actors, notes, loop/alt/opt/par blocks, autonumber)
+  - stateDiagram-v2
+  - pie
+
+  Tap a diagram for a full-screen, pinch-to-zoom view. Diagram types that aren't supported show their source instead.
+- **Navigation**:
+  - The table of contents opens as a side column on iPad and a sheet on iPhone. You can filter it and choose how many heading levels it shows.
+  - Heading anchors match GitHub's, so links like `[x](#2-variables--constants)` work.
+  - Links between files work: relative `.md` links open in the reader.
+  - A floating **Back** button returns you to where you were before you followed a link.
+  - Find in document highlights matches and lets you step to the next or previous one.
+  - The app remembers your reading position in each file.
+- **Files**:
+  - Files you put in *Files › On My iPhone › Markdown Viewer* show up in the library.
+  - **+** opens any file or folder in place, using security-scoped bookmarks and a Recents list.
+  - The app registers as a viewer for `.md`, so "Open in…" from Files works.
+
+## Layout
+
+```
+Packages/MarkdownCore/     Pure-Swift engine (no UIKit), unit-tested with `swift test`
+  Markdown/                Block + inline parser, GitHub slugger, entities
+  Highlight/               Table-driven tokenizer + language specs
+  Mermaid/                 Parsers + Sugiyama-style layered layout, sequence layout
+App/Sources/               SwiftUI app
+  Library/                 Library, folders, recents, settings
+  Reader/                  Reader screen, outline, find bar
+  Rendering/               Block views, inline AttributedString renderer, code, tables, images
+  Diagrams/                Canvas renderers, full-screen diagram viewer, pie chart
+project.yml                XcodeGen spec (MarkdownViewer.xcodeproj is generated from it)
+```
+
+## Build
+
+```bash
+xcodegen generate          # regenerate the Xcode project after adding files
+open MarkdownViewer.xcodeproj
+```
+
+Run the engine tests (they also parse your cheatsheets if they're at their usual paths):
+
+```bash
+cd Packages/MarkdownCore && swift test
+```
+
+To run on a device, set your team under *Signing & Capabilities* (or set `DEVELOPMENT_TEAM` in `project.yml`).

@@ -1,0 +1,452 @@
+import Foundation
+
+/// CommonMark-style inline parser (code spans, emphasis via the delimiter algorithm,
+/// links/images incl. reference links, autolinks, entities, inline HTML) with GFM
+/// strikethrough and bare-URL autolinks.
+struct InlineParser: Sendable {
+    let references: [String: LinkReference]
+
+    init(references: [String: LinkReference]) {
+        self.references = references
+    }
+
+    func parse(_ text: String) -> [MarkdownInline] {
+        var state = State(chars: Array(text), references: references)
+        state.run()
+        return state.finish()
+    }
+
+    // MARK: - Nodes
+
+    fileprivate struct Delimiter {
+        var char: Character
+        var count: Int
+        let originalCount: Int
+        let canOpen: Bool
+        let canClose: Bool
+    }
+
+    fileprivate enum Node {
+        case inline(MarkdownInline)
+        case delimiter(Delimiter)
+        case bracket(isImage: Bool, active: Bool, textStart: Int)
+    }
+
+    fileprivate struct State {
+        let chars: [Character]
+        let references: [String: LinkReference]
+        var pos = 0
+        var nodes: [Node] = []
+        var pendingText = ""
+
+        init(chars: [Character], references: [String: LinkReference]) {
+            self.chars = chars
+            self.references = references
+        }
+
+        var atEnd: Bool { pos >= chars.count }
+        func char(at i: Int) -> Character? { i >= 0 && i < chars.count ? chars[i] : nil }
+
+        mutating func flushText() {
+            guard !pendingText.isEmpty else { return }
+            nodes.append(.inline(.text(pendingText)))
+            pendingText = ""
+        }
+
+        mutating func append(_ inline: MarkdownInline) {
+            flushText()
+            nodes.append(.inline(inline))
+        }
+
+        mutating func run() {
+            while !atEnd {
+                let c = chars[pos]
+                switch c {
+                case "\\": handleBackslash()
+                case "`": handleBackticks()
+                case "*", "_", "~": handleDelimiterRun(c)
+                case "!":
+                    if char(at: pos + 1) == "[" {
+                        flushText()
+                        nodes.append(.bracket(isImage: true, active: true, textStart: pos))
+                        pos += 2
+                    } else {
+                        pendingText.append(c); pos += 1
+                    }
+                case "[":
+                    flushText()
+                    nodes.append(.bracket(isImage: false, active: true, textStart: pos))
+                    pos += 1
+                case "]": handleCloseBracket()
+                case "<": handleAngle()
+                case "&": handleEntity()
+                case "\n": handleNewline()
+                case "h", "w", "H", "W":
+                    if !handleBareURL() { pendingText.append(c); pos += 1 }
+                default:
+                    pendingText.append(c)
+                    pos += 1
+                }
+            }
+            flushText()
+        }
+
+        mutating func finish() -> [MarkdownInline] {
+            processEmphasis(from: 0)
+            return Self.mergeText(nodes.map(Self.toInline))
+        }
+
+        // MARK: Handlers
+
+        mutating func handleBackslash() {
+            if let next = char(at: pos + 1) {
+                if next == "\n" {
+                    append(.lineBreak)
+                    pos += 2
+                    return
+                }
+                if next.isASCII, next.isPunctuation || next.isSymbol {
+                    pendingText.append(next)
+                    pos += 2
+                    return
+                }
+            }
+            pendingText.append("\\")
+            pos += 1
+        }
+
+        mutating func handleBackticks() {
+            let start = pos
+            var run = 0
+            while char(at: pos) == "`" { run += 1; pos += 1 }
+            // Find a closing run of exactly the same length.
+            var i = pos
+            while i < chars.count {
+                if chars[i] == "`" {
+                    var r = 0
+                    let s = i
+                    while i < chars.count, chars[i] == "`" { r += 1; i += 1 }
+                    if r == run {
+                        var content = String(chars[pos..<s]).replacingOccurrences(of: "\n", with: " ")
+                        if content.count >= 2, content.first == " ", content.last == " ",
+                           !content.allSatisfy({ $0 == " " }) {
+                            content = String(content.dropFirst().dropLast())
+                        }
+                        append(.code(content))
+                        pos = i
+                        return
+                    }
+                } else {
+                    i += 1
+                }
+            }
+            pendingText += String(chars[start..<pos])
+        }
+
+        mutating func handleDelimiterRun(_ c: Character) {
+            let start = pos
+            var count = 0
+            while char(at: pos) == c { count += 1; pos += 1 }
+            if c == "~", count > 2 {
+                pendingText += String(repeating: "~", count: count)
+                return
+            }
+            let before = char(at: start - 1)
+            let after = char(at: pos)
+            let beforeWS = before.map { $0.isWhitespace } ?? true
+            let afterWS = after.map { $0.isWhitespace } ?? true
+            let beforePunct = before.map(Self.isPunctuation) ?? false
+            let afterPunct = after.map(Self.isPunctuation) ?? false
+            let leftFlanking = !afterWS && (!afterPunct || beforeWS || beforePunct)
+            let rightFlanking = !beforeWS && (!beforePunct || afterWS || afterPunct)
+            let canOpen: Bool
+            let canClose: Bool
+            if c == "_" {
+                canOpen = leftFlanking && (!rightFlanking || beforePunct)
+                canClose = rightFlanking && (!leftFlanking || afterPunct)
+            } else {
+                canOpen = leftFlanking
+                canClose = rightFlanking
+            }
+            flushText()
+            nodes.append(.delimiter(Delimiter(char: c, count: count, originalCount: count, canOpen: canOpen, canClose: canClose)))
+        }
+
+        mutating func handleCloseBracket() {
+            flushText()
+            guard let openerIndex = nodes.lastIndex(where: { if case .bracket = $0 { return true }; return false }),
+                  case .bracket(let isImage, let active, let textStart) = nodes[openerIndex] else {
+                pendingText.append("]"); pos += 1
+                return
+            }
+            if !active {
+                nodes[openerIndex] = .inline(.text(isImage ? "![" : "["))
+                pendingText.append("]"); pos += 1
+                return
+            }
+            let labelText = String(chars[(textStart + (isImage ? 2 : 1))..<pos])
+            let afterBracket = pos + 1
+            var destination: String?
+            var title: String?
+            var end = afterBracket
+
+            if char(at: afterBracket) == "(", let inline = parseInlineLink(from: afterBracket + 1) {
+                destination = inline.destination
+                title = inline.title
+                end = inline.end
+            } else if char(at: afterBracket) == "[", let close = chars[(afterBracket + 1)...].firstIndex(of: "]") {
+                let ref = String(chars[(afterBracket + 1)..<close])
+                let key = BlockParser.normalizeLabel(ref.isEmpty ? labelText : ref)
+                if let r = references[key] {
+                    destination = r.destination; title = r.title; end = close + 1
+                }
+            }
+            if destination == nil, let r = references[BlockParser.normalizeLabel(labelText)] {
+                destination = r.destination; title = r.title; end = afterBracket
+            }
+
+            guard let dest = destination else {
+                nodes[openerIndex] = .inline(.text(isImage ? "![" : "["))
+                pendingText.append("]"); pos += 1
+                return
+            }
+
+            processEmphasis(from: openerIndex + 1)
+            let contentNodes = Array(nodes[(openerIndex + 1)...])
+            let content = Self.mergeText(contentNodes.map(Self.toInline))
+            nodes.removeSubrange(openerIndex...)
+            if isImage {
+                nodes.append(.inline(.image(source: dest, alt: content.plainText, title: title)))
+            } else {
+                nodes.append(.inline(.link(destination: dest, title: title, content: content)))
+                // No links inside links: deactivate earlier openers.
+                for i in nodes.indices {
+                    if case .bracket(false, _, let ts) = nodes[i] { nodes[i] = .bracket(isImage: false, active: false, textStart: ts) }
+                }
+            }
+            pos = end
+        }
+
+        func parseInlineLink(from start: Int) -> (destination: String, title: String?, end: Int)? {
+            var i = start
+            func skipWS() { while i < chars.count, chars[i].isWhitespace { i += 1 } }
+            skipWS()
+            var dest = ""
+            if char(at: i) == "<" {
+                i += 1
+                while i < chars.count, chars[i] != ">" {
+                    if chars[i] == "\n" { return nil }
+                    dest.append(chars[i]); i += 1
+                }
+                guard char(at: i) == ">" else { return nil }
+                i += 1
+            } else {
+                var depth = 0
+                while i < chars.count {
+                    let c = chars[i]
+                    if c.isWhitespace { break }
+                    if c == "\\", let n = char(at: i + 1), n.isPunctuation { dest.append(n); i += 2; continue }
+                    if c == "(" { depth += 1 }
+                    if c == ")" {
+                        if depth == 0 { break }
+                        depth -= 1
+                    }
+                    dest.append(c); i += 1
+                }
+            }
+            skipWS()
+            var title: String?
+            if let q = char(at: i), q == "\"" || q == "'" || q == "(" {
+                let close: Character = q == "(" ? ")" : q
+                i += 1
+                var t = ""
+                while i < chars.count, chars[i] != close {
+                    if chars[i] == "\\", let n = char(at: i + 1), n == close { t.append(n); i += 2; continue }
+                    t.append(chars[i]); i += 1
+                }
+                guard char(at: i) == close else { return nil }
+                i += 1
+                title = t
+                skipWS()
+            }
+            guard char(at: i) == ")" else { return nil }
+            return (Entities.decode(dest), title.map(Entities.decode), i + 1)
+        }
+
+        mutating func handleAngle() {
+            // Autolink: <https://…> or <user@example.com>
+            if let close = chars[pos...].prefix(2048).firstIndex(of: ">") {
+                let inner = String(chars[(pos + 1)..<close])
+                if !inner.contains(" "), !inner.contains("<"), !inner.isEmpty {
+                    if let colon = inner.firstIndex(of: ":"), inner.distance(from: inner.startIndex, to: colon) >= 2,
+                       inner[..<colon].allSatisfy({ $0.isLetter || $0.isNumber || "+.-".contains($0) }) {
+                        append(.link(destination: inner, title: nil, content: [.text(inner)]))
+                        pos = close + 1
+                        return
+                    }
+                    if inner.contains("@"), inner.contains("."), !inner.contains("/") {
+                        append(.link(destination: "mailto:" + inner, title: nil, content: [.text(inner)]))
+                        pos = close + 1
+                        return
+                    }
+                }
+                // Inline HTML.
+                let tagText = String(chars[pos...close])
+                if tagText.hasPrefix("<!--") {
+                    if let endComment = String(chars[pos...]).range(of: "-->") {
+                        let length = String(chars[pos...])[..<endComment.upperBound].count
+                        pos += length
+                        flushText()
+                        return
+                    }
+                }
+                if let name = HTMLSupport.tagName(in: Substring(tagText)), HTMLSupport.knownTags.contains(name) {
+                    let isClosing = tagText.hasPrefix("</")
+                    if name == "br" {
+                        append(.lineBreak)
+                    } else if name == "a", !isClosing,
+                              let anchor = HTMLSupport.attribute("id", in: tagText) ?? HTMLSupport.attribute("name", in: tagText),
+                              HTMLSupport.attribute("href", in: tagText) == nil {
+                        append(.anchor(anchor))
+                    } else if name == "img", let src = HTMLSupport.attribute("src", in: tagText) {
+                        append(.image(source: src, alt: HTMLSupport.attribute("alt", in: tagText) ?? "", title: nil))
+                    } else {
+                        append(.html(tagText))
+                    }
+                    pos = close + 1
+                    return
+                }
+            }
+            pendingText.append("<")
+            pos += 1
+        }
+
+        mutating func handleEntity() {
+            if let semi = chars[pos...].prefix(34).firstIndex(of: ";") {
+                let body = String(chars[(pos + 1)..<semi])
+                if let decoded = Entities.decode(entity: body) {
+                    pendingText += decoded
+                    pos = semi + 1
+                    return
+                }
+            }
+            pendingText.append("&")
+            pos += 1
+        }
+
+        mutating func handleNewline() {
+            var trailing = 0
+            while pendingText.last == " " { pendingText.removeLast(); trailing += 1 }
+            pos += 1
+            while char(at: pos) == " " { pos += 1 }
+            append(trailing >= 2 ? .lineBreak : .softBreak)
+        }
+
+        /// GFM extended autolinks: `https://…`, `http://…`, `www.…`.
+        mutating func handleBareURL() -> Bool {
+            if let prev = char(at: pos - 1), prev.isLetter || prev.isNumber || prev == "/" { return false }
+            let rest = String(chars[pos..<min(chars.count, pos + 8)]).lowercased()
+            let hasScheme = rest.hasPrefix("https://") || rest.hasPrefix("http://")
+            guard hasScheme || rest.hasPrefix("www.") else { return false }
+            var i = pos
+            while i < chars.count, !chars[i].isWhitespace, chars[i] != "<" { i += 1 }
+            var url = String(chars[pos..<i])
+            // Trim trailing punctuation and unbalanced closing parens.
+            while let last = url.last {
+                if "?!.,:*_~'\";".contains(last) {
+                    url.removeLast()
+                } else if last == ")" && url.filter({ $0 == ")" }).count > url.filter({ $0 == "(" }).count {
+                    url.removeLast()
+                } else {
+                    break
+                }
+            }
+            let minLength = hasScheme ? (rest.hasPrefix("https") ? 9 : 8) : 5
+            guard url.count >= minLength else { return false }
+            append(.link(destination: hasScheme ? url : "https://" + url, title: nil, content: [.text(url)]))
+            pos += url.count
+            return true
+        }
+
+        // MARK: Emphasis
+
+        mutating func processEmphasis(from bottom: Int) {
+            var closerIndex = bottom
+            while closerIndex < nodes.count {
+                guard case .delimiter(var closer) = nodes[closerIndex], closer.canClose else {
+                    closerIndex += 1
+                    continue
+                }
+                var openerIndex = closerIndex - 1
+                var found: Int?
+                while openerIndex >= bottom {
+                    if case .delimiter(let opener) = nodes[openerIndex], opener.char == closer.char, opener.canOpen {
+                        if closer.char == "~" {
+                            if opener.count == closer.count { found = openerIndex; break }
+                        } else {
+                            let oddMatch = (opener.canClose || closer.canOpen)
+                                && (opener.originalCount + closer.originalCount) % 3 == 0
+                                && !(opener.originalCount % 3 == 0 && closer.originalCount % 3 == 0)
+                            if !oddMatch { found = openerIndex; break }
+                        }
+                    }
+                    openerIndex -= 1
+                }
+                guard let oi = found, case .delimiter(var opener) = nodes[oi] else {
+                    closerIndex += 1
+                    continue
+                }
+                let use: Int
+                let wrap: ([MarkdownInline]) -> MarkdownInline
+                if closer.char == "~" {
+                    use = closer.count
+                    wrap = { .strikethrough($0) }
+                } else if opener.count >= 2 && closer.count >= 2 {
+                    use = 2
+                    wrap = { .strong($0) }
+                } else {
+                    use = 1
+                    wrap = { .emphasis($0) }
+                }
+                let inner = Self.mergeText(nodes[(oi + 1)..<closerIndex].map(Self.toInline))
+                opener.count -= use
+                closer.count -= use
+                var replacement: [Node] = []
+                if opener.count > 0 { replacement.append(.delimiter(opener)) }
+                replacement.append(.inline(wrap(inner)))
+                let newCloserIndex = oi + replacement.count
+                if closer.count > 0 { replacement.append(.delimiter(closer)) }
+                nodes.replaceSubrange(oi...closerIndex, with: replacement)
+                closerIndex = closer.count > 0 ? newCloserIndex : newCloserIndex
+            }
+        }
+
+        static func toInline(_ node: Node) -> MarkdownInline {
+            switch node {
+            case .inline(let i): return i
+            case .delimiter(let d): return .text(String(repeating: d.char, count: d.count))
+            case .bracket(let isImage, _, _): return .text(isImage ? "![" : "[")
+            }
+        }
+
+        static func mergeText(_ inlines: [MarkdownInline]) -> [MarkdownInline] {
+            var out: [MarkdownInline] = []
+            out.reserveCapacity(inlines.count)
+            for inline in inlines {
+                if case .text(let t) = inline {
+                    if t.isEmpty { continue }
+                    if case .text(let prev)? = out.last {
+                        out[out.count - 1] = .text(prev + t)
+                        continue
+                    }
+                }
+                out.append(inline)
+            }
+            return out
+        }
+
+        static func isPunctuation(_ c: Character) -> Bool {
+            c.isPunctuation || c.isSymbol
+        }
+    }
+}
