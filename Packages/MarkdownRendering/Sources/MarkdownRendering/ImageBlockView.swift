@@ -1,3 +1,4 @@
+import ImageIO
 import MarkdownCore
 import SwiftUI
 
@@ -36,14 +37,14 @@ struct ImageBlockView: View {
     var width: Double?
     var height: Double?
     @Environment(\.renderContext) private var context
-    @State private var image: PlatformImage?
+    @State private var image: LoadedImage?
     @State private var failed = false
 
     var body: some View {
         Group {
             if let image {
-                let size = displaySize(for: image.size)
-                Image(platformImage: image)
+                let size = displaySize(for: image.naturalSize)
+                Image(decorative: image.cgImage, scale: 1)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     // The ideal size is what the layout aims for; it shrinks to fit narrower space.
@@ -87,59 +88,137 @@ struct ImageBlockView: View {
 
     private func load() async {
         failed = false
-        if let local = localImage {
-            image = local
-            return
-        }
-        guard let url = remoteURL else {
+        guard let request = ImageRequest(source: source, base: context.baseURL) else {
             failed = true
             return
         }
-        if let cached = ImageCache.shared.object(forKey: url as NSURL) {
+        if let cached = ImageCache.shared.object(forKey: request.cacheKey as NSString) {
             image = cached
             return
         }
+        // Reading, downloading and decoding all happen off the main thread.
+        let work = Task.detached(priority: .utility) { try await request.load() }
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
-            // SVG (most badges outside shields.io) can't be decoded natively: show the alt text instead.
-            guard let decoded = PlatformImage(data: data) else { throw URLError(.cannotDecodeContentData) }
-            ImageCache.shared.setObject(decoded, forKey: url as NSURL)
-            image = decoded
+            let loaded = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+            ImageCache.shared.setObject(loaded, forKey: request.cacheKey as NSString, cost: loaded.cost)
+            image = loaded
         } catch {
             if !Task.isCancelled { failed = true }
         }
     }
+}
 
-    /// Absolute web images, and relative images inside a document that came from the web.
-    /// shields.io badges are SVG; its raster mirror serves the same badge as PNG.
-    private var remoteURL: URL? {
-        guard let url = RemoteMarkdown.imageURL(source, base: context.baseURL) else { return nil }
-        if url.host?.lowercased() == "img.shields.io", var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            parts.host = "raster.shields.io"
-            return parts.url ?? url
-        }
-        return url
+/// Where an image comes from: inline `data:`, a file next to a local document, or the web.
+struct ImageRequest: Sendable {
+    enum Origin: Sendable {
+        case inline(String)
+        case file(URL)
+        case remote(URL)
     }
 
-    private var localImage: PlatformImage? {
-        if source.hasPrefix("data:"), let comma = source.firstIndex(of: ","),
-           let data = Data(base64Encoded: String(source[source.index(after: comma)...])) {
-            return PlatformImage(data: data)
+    let origin: Origin
+
+    /// Images larger than this aren't downloaded.
+    static let maxDownloadBytes = 15 * 1024 * 1024
+
+    init?(source: String, base: URL?) {
+        if source.hasPrefix("data:") {
+            origin = .inline(source)
+        } else if let base, base.isFileURL, !source.contains("://") {
+            var path = source.removingPercentEncoding ?? source
+            if let hash = path.firstIndex(of: "#") { path = String(path[..<hash]) }
+            origin = .file(URL(fileURLWithPath: path, relativeTo: base.deletingLastPathComponent()).standardizedFileURL)
+        } else if var url = RemoteMarkdown.imageURL(source, base: base) {
+            // shields.io badges are SVG; its raster mirror serves the same badge as PNG.
+            if url.host?.lowercased() == "img.shields.io", var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                parts.host = "raster.shields.io"
+                url = parts.url ?? url
+            }
+            origin = .remote(url)
+        } else {
+            return nil
         }
-        var path = source.removingPercentEncoding ?? source
-        if let hash = path.firstIndex(of: "#") { path = String(path[..<hash]) }
-        guard let base = context.baseURL, base.isFileURL else { return nil }
-        let url = URL(fileURLWithPath: path, relativeTo: base.deletingLastPathComponent()).standardizedFileURL
-        return PlatformImage(contentsOfFile: url.path)
+    }
+
+    var cacheKey: String {
+        switch origin {
+        case .inline(let source): source
+        case .file(let url): url.path
+        case .remote(let url): url.absoluteString
+        }
+    }
+
+    func load() async throws -> LoadedImage {
+        let data: Data
+        switch origin {
+        case .inline(let source):
+            guard let comma = source.firstIndex(of: ","),
+                  let decoded = Data(base64Encoded: String(source[source.index(after: comma)...])) else {
+                throw URLError(.cannotDecodeContentData)
+            }
+            data = decoded
+        case .file(let url):
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard size <= Self.maxDownloadBytes else { throw LimitedDownload.TooLarge(limit: Self.maxDownloadBytes) }
+            data = try Data(contentsOf: url)
+        case .remote(let url):
+            let (body, response) = try await LimitedDownload.data(for: URLRequest(url: url), maxBytes: Self.maxDownloadBytes)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
+            data = body
+        }
+        try Task.checkCancellation()
+        // SVG (most badges outside shields.io) can't be decoded natively: the view shows the alt text.
+        guard let image = LoadedImage.decode(data) else { throw URLError(.cannotDecodeContentData) }
+        return image
+    }
+}
+
+/// A decoded image, scaled down so a huge source can't exhaust memory.
+final class LoadedImage: @unchecked Sendable {
+    let cgImage: CGImage
+    /// The source's full size in pixels, which the reader draws as points.
+    let naturalSize: CGSize
+
+    /// Longest side kept after decoding: sharper than the reader ever draws an image.
+    static let maxPixelSize = 2048
+    /// Sources beyond this many pixels aren't decoded at all.
+    static let maxSourcePixels = 100_000_000
+
+    private init(cgImage: CGImage, naturalSize: CGSize) {
+        self.cgImage = cgImage
+        self.naturalSize = naturalSize
+    }
+
+    var cost: Int { cgImage.bytesPerRow * cgImage.height }
+
+    static func decode(_ data: Data) -> LoadedImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(source) > 0,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width * height <= maxSourcePixels else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,   // honors EXIF orientation
+            kCGImageSourceShouldCacheImmediately: true,          // decode now, off the main thread
+            kCGImageSourceThumbnailMaxPixelSize: min(max(width, height), maxPixelSize),
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              image.width > 0, image.height > 0 else { return nil }
+        let scale = CGFloat(max(width, height)) / CGFloat(max(image.width, image.height))
+        return LoadedImage(cgImage: image, naturalSize: CGSize(width: CGFloat(image.width) * scale,
+                                                                height: CGFloat(image.height) * scale))
     }
 }
 
 @MainActor
 enum ImageCache {
-    static let shared: NSCache<NSURL, PlatformImage> = {
-        let cache = NSCache<NSURL, PlatformImage>()
-        cache.countLimit = 200
+    /// Bounded by decoded bytes, not just by count.
+    static let shared: NSCache<NSString, LoadedImage> = {
+        let cache = NSCache<NSString, LoadedImage>()
+        cache.totalCostLimit = 96 * 1024 * 1024
+        cache.countLimit = 300
         return cache
     }()
 }
@@ -161,7 +240,11 @@ struct FlowLayout: Layout {
         for (index, subview) in subviews.enumerated() {
             let ideal = subview.sizeThatFits(.unspecified)
             let width = min(ideal.width, maxWidth)
-            let size = width < ideal.width ? subview.sizeThatFits(ProposedViewSize(width: width, height: nil)) : ideal
+            // A narrower width needs a matching height: with none, an image keeps its full ideal
+            // height and leaves a tall gap under the scaled-down picture.
+            let size = width < ideal.width && ideal.width > 0
+                ? subview.sizeThatFits(ProposedViewSize(width: width, height: width * ideal.height / ideal.width))
+                : ideal
             sizes.append(size)
             let extra = rows[rows.count - 1].indices.isEmpty ? size.width : spacing + size.width
             if !rows[rows.count - 1].indices.isEmpty, rows[rows.count - 1].width + extra > maxWidth {

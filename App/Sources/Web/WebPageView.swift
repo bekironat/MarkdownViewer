@@ -10,6 +10,7 @@ struct WebPageView: View {
     @Environment(Router.self) private var router
     @Environment(\.openURL) private var openURL
     @State private var model: WebPageModel?
+    @State private var pendingExternalURL: URL?
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -36,11 +37,18 @@ struct WebPageView: View {
         .navigationTitle(model?.title.isEmpty == false ? model!.title : fallbackTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
+        .externalLinkConfirmation($pendingExternalURL)
         .task {
             guard model == nil else { return }
-            let page = WebPageModel()
+            let page = WebPageModel(autoplay: WebPageModel.isMedia(url))
             page.onOpenMarkdown = { [router] document, fragment in router.open(DocumentRef(url: document, fragment: fragment)) }
-            page.onOpenExternal = { [openURL] url in openURL(url) }
+            page.onOpenExternal = { url in
+                switch LinkPolicy.classify(scheme: url.scheme ?? "", inRemoteDocument: true) {
+                case .system: openURL(url)
+                case .confirm: pendingExternalURL = url
+                case .web, .blocked, .file: break
+                }
+            }
             page.load(url)
             model = page
         }
@@ -107,10 +115,15 @@ final class WebPageModel: NSObject, WKNavigationDelegate, WKUIDelegate {
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var initialURL: URL?
 
-    override init() {
+    static let mediaExtensions: Set<String> = ["mp4", "m4v", "mov", "webm", "mp3", "m4a", "aac", "wav", "ogg", "oga", "flac"]
+
+    static func isMedia(_ url: URL) -> Bool { mediaExtensions.contains(url.pathExtension.lowercased()) }
+
+    /// `autoplay`: the user tapped a link to a media file, so play it; pages still need a tap.
+    init(autoplay: Bool) {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []   // the user tapped a media link: play it
+        configuration.mediaTypesRequiringUserActionForPlayback = autoplay ? [] : .all
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self
@@ -151,12 +164,16 @@ final class WebPageModel: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url else { return .allow }
         let scheme = url.scheme?.lowercased() ?? ""
+        let mainFrame = navigationAction.targetFrame?.isMainFrame != false
         guard ["http", "https", "file", "about", "data", "blob"].contains(scheme) else {
-            onOpenExternal?(url)
+            // Other apps open only from a tap, never from a script or redirect.
+            if navigationAction.navigationType == .linkActivated { onOpenExternal?(url) }
             return .cancel
         }
+        // A whole page made from a data:/blob: URL could pass itself off as any site.
+        if mainFrame, scheme == "data" || scheme == "blob" { return .cancel }
         // A tapped link to Markdown goes to the reader, not to WebKit's plain-text view.
-        if navigationAction.navigationType == .linkActivated, navigationAction.targetFrame?.isMainFrame != false {
+        if navigationAction.navigationType == .linkActivated, mainFrame {
             if let document = RemoteMarkdown.documentURL(for: url) {
                 onOpenMarkdown?(document, url.fragment)
                 return .cancel
@@ -203,10 +220,12 @@ final class WebPageModel: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     // MARK: WKUIDelegate
 
-    /// `target="_blank"` links open in this same view.
+    /// `target="_blank"` links open in this same view. Pop-ups a script opens on its own are dropped.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
+        if navigationAction.targetFrame == nil, navigationAction.navigationType == .linkActivated {
+            webView.load(navigationAction.request)
+        }
         return nil
     }
 }

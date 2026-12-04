@@ -23,14 +23,19 @@ final class DocumentModel {
             let text = RemoteMarkdown.isRemote(url)
                 ? try await RemoteLoader.text(at: url, reload: reload)
                 : try await Task.detached(priority: .userInitiated) { try LibraryStore.readText(at: url) }.value
-            let result = await Task.detached(priority: .userInitiated) { () -> (MarkdownDocument, [String]) in
+            let parse = Task.detached(priority: .userInitiated) { () -> (MarkdownDocument, [String]) in
                 let doc = MarkdownParser.parse(text)
                 return (doc, doc.blocks.map { SearchText.fold($0.plainText) })
-            }.value
+            }
+            // Leaving the reader cancels this task; pass that on so a long parse stops too.
+            let result = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
+            try Task.checkCancellation()
             document = result.0
             searchTexts = result.1
             if let docTitle = document.title, !docTitle.isEmpty { title = docTitle }
             state = .loaded
+        } catch is CancellationError {
+            return
         } catch {
             // A failed reload keeps the document that's already on screen.
             if case .loaded = state, reload { return }
@@ -100,7 +105,10 @@ enum RemoteLoader {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
+            // Stops reading once the body passes the limit instead of buffering all of it.
+            (data, response) = try await LimitedDownload.data(for: request, maxBytes: maxBytes)
+        } catch is LimitedDownload.TooLarge {
+            throw LoadError(errorDescription: "This document is larger than 10 MB.")
         } catch let error as URLError where !reload && [.notConnectedToInternet, .networkConnectionLost, .timedOut,
                                                          .cannotFindHost, .cannotConnectToHost, .dataNotAllowed].contains(error.code) {
             // Offline: fall back to a cached copy if we have one.

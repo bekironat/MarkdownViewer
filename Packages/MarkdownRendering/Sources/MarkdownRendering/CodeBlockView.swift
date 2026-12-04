@@ -8,6 +8,9 @@ final class HighlightCache {
 
     private struct Key: Hashable { let language: String?; let code: String }
     private var storage: [Key: AttributedString] = [:]
+    /// Characters of code held; the cache empties past `maxCharacters` so huge blocks can't pile up.
+    private var characters = 0
+    private let maxCharacters = 4_000_000
 
     func attributed(_ code: String, language: String?) -> AttributedString {
         let key = Key(language: language, code: code)
@@ -18,8 +21,12 @@ final class HighlightCache {
             if let color = CodeTheme.color(for: segment.kind) { piece.foregroundColor = color }
             result.append(piece)
         }
-        if storage.count > 4000 { storage.removeAll() }
+        if storage.count >= 2000 || characters + code.utf16.count > maxCharacters {
+            storage.removeAll()
+            characters = 0
+        }
         storage[key] = result
+        characters += code.utf16.count
         return result
     }
 }

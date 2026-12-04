@@ -142,6 +142,31 @@ extension MarkdownInline {
 
 extension MarkdownBlock {
     /// The block with `transform` applied to every run of inline content, nested blocks included.
+    /// Container blocks nested more than `levels` deep become a paragraph of their text, so no
+    /// combination of quotes, lists and HTML can nest deeper than the views can draw.
+    func limitingNesting(to levels: Int) -> MarkdownBlock {
+        let inner = levels - 1
+        func limit(_ blocks: [MarkdownBlock]) -> [MarkdownBlock] { blocks.map { $0.limitingNesting(to: inner) } }
+        switch self {
+        case .blockQuote, .list, .container, .details, .footnote:
+            if levels <= 0 { return .paragraph([.text(plainText)]) }
+        default:
+            return self
+        }
+        switch self {
+        case .blockQuote(let blocks, let callout): return .blockQuote(limit(blocks), callout: callout)
+        case .list(var list):
+            for i in list.items.indices { list.items[i].blocks = limit(list.items[i].blocks) }
+            return .list(list)
+        case .container(let alignment, let blocks): return .container(alignment: alignment, blocks: limit(blocks))
+        case .details(let summary, let blocks, let isOpen): return .details(summary: summary, blocks: limit(blocks), isOpen: isOpen)
+        case .footnote(var note):
+            note.blocks = limit(note.blocks)
+            return .footnote(note)
+        default: return self
+        }
+    }
+
     func mappingInlines(_ transform: ([MarkdownInline]) -> [MarkdownInline]) -> MarkdownBlock {
         switch self {
         case .heading(let level, let content, let anchor):

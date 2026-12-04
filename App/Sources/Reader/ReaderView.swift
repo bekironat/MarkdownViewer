@@ -30,6 +30,8 @@ struct ReaderView: View {
     @State private var matches: [Int] = []
     @State private var matchIndex = 0
     @State private var linkError: String?
+    /// A link to another app, waiting for the reader to confirm it.
+    @State private var pendingExternalURL: URL?
     /// False until the saved position has been restored, so leaving early doesn't overwrite it.
     @State private var positionRestored = false
 
@@ -70,6 +72,7 @@ struct ReaderView: View {
             } message: {
                 Text(linkError ?? "")
             }
+            .externalLinkConfirmation($pendingExternalURL)
             .environment(\.openURL, OpenURLAction(handler: handleLink))
     }
 
@@ -242,8 +245,14 @@ struct ReaderView: View {
     private func handleLink(_ url: URL) -> OpenURLAction.Result {
         guard let destination = InternalLink.destination(from: url) else {
             // Absolute web link: Markdown opens in the reader, anything else in the web viewer.
+            // mailto/tel/sms/facetime go to the system, which asks before calling.
             if RemoteMarkdown.isRemote(url) { return openRemote(url) }
             return .systemAction(url)
+        }
+        // A link with a scheme of its own (`zoommtg://…`, `data:…`) isn't a path or an anchor.
+        if !destination.hasPrefix("#"), let absolute = URL(string: destination), let scheme = absolute.scheme?.lowercased(),
+           scheme.count > 1 {   // one letter is a Windows drive, i.e. a path
+            return openAbsolute(absolute, scheme: scheme)
         }
         // Same-document anchor.
         if destination.hasPrefix("#") {
@@ -292,6 +301,25 @@ struct ReaderView: View {
         }
         linkError = "Couldn't find “\(decoded)”."
         return .handled
+    }
+
+    /// A link with an explicit scheme found in the document.
+    private func openAbsolute(_ url: URL, scheme: String) -> OpenURLAction.Result {
+        switch LinkPolicy.classify(scheme: scheme, inRemoteDocument: RemoteMarkdown.isRemote(ref.url)) {
+        case .web:
+            return openRemote(url)
+        case .system:
+            return .systemAction(url)
+        case .confirm:
+            pendingExternalURL = url
+            return .handled
+        case .blocked:
+            linkError = "Links of this kind (\(scheme):) can't be opened from a document."
+            return .handled
+        case .file:
+            // An explicit file: URL in a local document behaves like a path.
+            return handleLink(InternalLink.url(for: url.path + (url.fragment.map { "#" + $0 } ?? "")) ?? url)
+        }
     }
 
     /// Opens a web URL: Markdown documents in the reader (including GitHub/GitLab pages that

@@ -42,6 +42,7 @@ final class DiagramCache {
         case .pie(let p): layout = .pie(p)
         case .unsupported(let kind): layout = .unsupported(kind)
         }
+        if storage.count >= 200 { storage.removeAll() }   // bounded: documents can hold many diagrams
         storage[source] = layout
         return layout
     }

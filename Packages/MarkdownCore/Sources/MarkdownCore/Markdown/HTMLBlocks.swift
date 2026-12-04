@@ -24,6 +24,15 @@ struct HTMLTreeBuilder {
     }
 
     private var stack: [Open] = [Open(name: "#root", attributes: [:])]
+    /// Elements opened past `maxDepth`, by name: they're dropped (their content stays) and so are
+    /// their closing tags.
+    private var ignored: [String: Int] = [:]
+    static let maxDepth = 16
+    /// Grouping containers closed here that this builder never opened, in order.
+    private(set) var unmatchedClosers: [String] = []
+
+    /// Grouping containers still open, outermost first.
+    var openContainers: [String] { stack.dropFirst().map(\.name).filter { Self.groupingTags.contains($0) } }
 
     static let voidTags: Set<String> = [
         "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
@@ -40,8 +49,6 @@ struct HTMLTreeBuilder {
         "p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "hr", "summary", "li", "dt", "dd", "figcaption",
     ])
 
-    /// Whether a container that can wrap Markdown is still open.
-    var hasOpenContainer: Bool { stack.dropFirst().contains { Self.groupingTags.contains($0.name) } }
 
     static func parse(_ html: String) -> [HTMLNode] {
         var builder = HTMLTreeBuilder()
@@ -180,6 +187,8 @@ struct HTMLTreeBuilder {
         }
         if Self.voidTags.contains(name) || selfClosing {
             stack[stack.count - 1].children.append(.element(name: name, attributes: attributes, children: []))
+        } else if stack.count > Self.maxDepth {
+            ignored[name, default: 0] += 1
         } else {
             stack.append(Open(name: name, attributes: attributes))
         }
@@ -194,6 +203,13 @@ struct HTMLTreeBuilder {
     }
 
     private mutating func close(_ name: String) {
+        if let count = ignored[name], count > 0 {
+            ignored[name] = count - 1
+            return
+        }
+        if Self.groupingTags.contains(name), !stack.dropFirst().contains(where: { $0.name == name }) {
+            unmatchedClosers.append(name)
+        }
         guard let index = stack.lastIndex(where: { $0.name == name }), index > 0 else { return }
         while stack.count > index { popTop() }
     }
@@ -596,9 +612,10 @@ extension BlockConverter {
     /// Converts a run of raw blocks, letting an HTML block that leaves a container open
     /// (`<details>`, `<div align="center">`…) wrap the Markdown up to the block that closes it.
     mutating func convertBlocks(_ raws: [RawBlock], slugger: inout Slugger) -> [MarkdownBlock] {
+        let closing = Self.closingBlocks(in: raws)
         var out: [MarkdownBlock] = []
         var i = 0
-        while i < raws.count {
+        while i < raws.count, !Task.isCancelled {
             guard case .html(let html) = raws[i] else {
                 out.append(convert(raws[i], slugger: &slugger))
                 i += 1
@@ -606,7 +623,7 @@ extension BlockConverter {
             }
             var builder = HTMLTreeBuilder()
             builder.feed(html)
-            if builder.hasOpenContainer, let end = Self.closingBlock(for: builder, in: raws, after: i) {
+            if let end = closing[i] {
                 var sources = [html]
                 for k in (i + 1)...end {
                     if case .html(let h) = raws[k] {
@@ -627,18 +644,34 @@ extension BlockConverter {
         return out
     }
 
-    /// The index of the HTML block that closes every container `builder` left open, if any.
-    private static func closingBlock(for builder: HTMLTreeBuilder, in raws: [RawBlock], after start: Int) -> Int? {
-        var probe = builder
-        var k = start + 1
-        while k < raws.count {
-            if case .html(let h) = raws[k] {
-                probe.feed(h)
-                if !probe.hasOpenContainer { return k }
+    /// For each HTML block that leaves a container (`<details>`, `<div>`…) open, the index of the
+    /// later HTML block that closes all of them; blocks whose containers never close are absent.
+    /// One pass over the blocks with a stack of open containers, so it stays linear however many
+    /// containers are left unclosed.
+    static func closingBlocks(in raws: [RawBlock]) -> [Int: Int] {
+        var stack: [(name: String, owner: Int)] = []
+        var openCount: [Int: Int] = [:]
+        var closing: [Int: Int] = [:]
+        for (k, raw) in raws.enumerated() {
+            guard case .html(let html) = raw else { continue }
+            var summary = HTMLTreeBuilder()
+            summary.feed(html)
+            for name in summary.unmatchedClosers {
+                // Like a browser: close the innermost open `name` and everything inside it.
+                guard let index = stack.lastIndex(where: { $0.name == name }) else { continue }
+                for entry in stack[index...] {
+                    openCount[entry.owner, default: 0] -= 1
+                    if openCount[entry.owner] == 0 { closing[entry.owner] = k }
+                }
+                stack.removeSubrange(index...)
             }
-            k += 1
+            let opened = summary.openContainers
+            if !opened.isEmpty {
+                stack.append(contentsOf: opened.map { ($0, k) })
+                openCount[k] = opened.count
+            }
         }
-        return nil
+        return closing
     }
 
     /// One block for the slot: the converted content, or the raw HTML when nothing in it is visible

@@ -19,6 +19,23 @@ struct InlineParser: Sendable {
         return state.finish()
     }
 
+    /// Emphasis nested deeper than this stays literal, so hostile input can't build a tree
+    /// deep enough to exhaust the stack when it's rendered.
+    static let maxNesting = 16
+
+    /// How deeply emphasis and links nest in `inlines`.
+    static func nestingDepth(_ inlines: [MarkdownInline]) -> Int {
+        var deepest = 0
+        for inline in inlines {
+            switch inline {
+            case .emphasis(let c), .strong(let c), .strikethrough(let c), .link(_, _, let c):
+                deepest = max(deepest, 1 + nestingDepth(c))
+            default: break
+            }
+        }
+        return deepest
+    }
+
     // MARK: - Nodes
 
     fileprivate struct Delimiter {
@@ -42,6 +59,12 @@ struct InlineParser: Sendable {
         var pos = 0
         var nodes: [Node] = []
         var pendingText = ""
+        /// Indexes in `nodes` of the `[` / `![` still waiting for their `]`, innermost last.
+        var openBrackets: [Int] = []
+        /// How many of `openBrackets` are images (`![`), which a finished link doesn't deactivate.
+        var openImageBrackets = 0
+        /// Link openers (`[`) below this index are inactive: a link can't contain another link.
+        var inactiveBelow = 0
 
         init(chars: [Character], references: [String: LinkReference], footnotes: Set<String>) {
             self.chars = chars
@@ -73,6 +96,8 @@ struct InlineParser: Sendable {
                 case "!":
                     if char(at: pos + 1) == "[" {
                         flushText()
+                        openBrackets.append(nodes.count)
+                        openImageBrackets += 1
                         nodes.append(.bracket(isImage: true, active: true, textStart: pos))
                         pos += 2
                     } else {
@@ -84,6 +109,7 @@ struct InlineParser: Sendable {
                         pos = end
                     } else {
                         flushText()
+                        openBrackets.append(nodes.count)
                         nodes.append(.bracket(isImage: false, active: true, textStart: pos))
                         pos += 1
                     }
@@ -218,19 +244,28 @@ struct InlineParser: Sendable {
             nodes.append(.delimiter(Delimiter(char: c, count: count, originalCount: count, canOpen: canOpen, canClose: canClose)))
         }
 
+        /// Removes the innermost open bracket from `openBrackets`.
+        mutating func popBracket(isImage: Bool) {
+            openBrackets.removeLast()
+            if isImage { openImageBrackets -= 1 }
+        }
+
         mutating func handleCloseBracket() {
             flushText()
-            guard let openerIndex = nodes.lastIndex(where: { if case .bracket = $0 { return true }; return false }),
-                  case .bracket(let isImage, let active, let textStart) = nodes[openerIndex] else {
+            guard let openerIndex = openBrackets.last,
+                  case .bracket(let isImage, _, let textStart) = nodes[openerIndex] else {
                 pendingText.append("]"); pos += 1
                 return
             }
-            if !active {
-                nodes[openerIndex] = .inline(.text(isImage ? "![" : "["))
+            popBracket(isImage: isImage)
+            if !isImage, openerIndex < inactiveBelow {
+                nodes[openerIndex] = .inline(.text("["))
                 pendingText.append("]"); pos += 1
                 return
             }
-            let labelText = String(chars[(textStart + (isImage ? 2 : 1))..<pos])
+            // Reference labels are at most 999 characters; longer text can't be one.
+            let labelStart = textStart + (isImage ? 2 : 1)
+            let labelText = pos - labelStart <= 999 ? String(chars[labelStart..<pos]) : nil
             let afterBracket = pos + 1
             var destination: String?
             var title: String?
@@ -240,14 +275,14 @@ struct InlineParser: Sendable {
                 destination = inline.destination
                 title = inline.title
                 end = inline.end
-            } else if char(at: afterBracket) == "[", let close = chars[(afterBracket + 1)...].firstIndex(of: "]") {
+            } else if char(at: afterBracket) == "[",
+                      let close = chars[(afterBracket + 1)...].prefix(1000).firstIndex(of: "]") {
                 let ref = String(chars[(afterBracket + 1)..<close])
-                let key = BlockParser.normalizeLabel(ref.isEmpty ? labelText : ref)
-                if let r = references[key] {
+                if let label = ref.isEmpty ? labelText : ref, let r = references[BlockParser.normalizeLabel(label)] {
                     destination = r.destination; title = r.title; end = close + 1
                 }
             }
-            if destination == nil, let r = references[BlockParser.normalizeLabel(labelText)] {
+            if destination == nil, let labelText, let r = references[BlockParser.normalizeLabel(labelText)] {
                 destination = r.destination; title = r.title; end = afterBracket
             }
 
@@ -261,6 +296,7 @@ struct InlineParser: Sendable {
             let contentNodes = Array(nodes[(openerIndex + 1)...])
             let content = Self.mergeText(contentNodes.map(Self.toInline))
             nodes.removeSubrange(openerIndex...)
+            inactiveBelow = min(inactiveBelow, openerIndex)
             if isImage {
                 nodes.append(.inline(.image(source: dest, alt: content.plainText, title: title)))
             } else {
@@ -270,10 +306,8 @@ struct InlineParser: Sendable {
                     return [inline]
                 }
                 nodes.append(.inline(.link(destination: dest, title: title, content: flattened)))
-                // No links inside links: deactivate earlier openers.
-                for i in nodes.indices {
-                    if case .bracket(false, _, let ts) = nodes[i] { nodes[i] = .bracket(isImage: false, active: false, textStart: ts) }
-                }
+                // No links inside links: every earlier `[` is now inactive.
+                inactiveBelow = nodes.count
             }
             pos = end
         }
@@ -312,6 +346,7 @@ struct InlineParser: Sendable {
                 i += 1
                 var t = ""
                 while i < chars.count, chars[i] != close {
+                    if t.count > 4096 { return nil }   // keeps unclosed titles from scanning the whole paragraph
                     if chars[i] == "\\", let n = char(at: i + 1), n == close { t.append(n); i += 2; continue }
                     t.append(chars[i]); i += 1
                 }
@@ -344,9 +379,10 @@ struct InlineParser: Sendable {
                 // Inline HTML.
                 let tagText = String(chars[pos...close])
                 if tagText.hasPrefix("<!--") {
-                    if let endComment = String(chars[pos...]).range(of: "-->") {
-                        let length = String(chars[pos...])[..<endComment.upperBound].count
-                        pos += length
+                    var k = pos + 4
+                    while k + 2 < chars.count, !(chars[k] == "-" && chars[k + 1] == "-" && chars[k + 2] == ">") { k += 1 }
+                    if k + 2 < chars.count {
+                        pos = k + 3
                         flushText()
                         return
                     }
@@ -403,7 +439,7 @@ struct InlineParser: Sendable {
             let hasScheme = rest.hasPrefix("https://") || rest.hasPrefix("http://")
             guard hasScheme || rest.hasPrefix("www.") else { return false }
             // Inside an open `[`, the URL ends at `]` so `[https://x](https://x)` stays a link.
-            let insideBracket = nodes.contains { if case .bracket(_, true, _) = $0 { return true }; return false }
+            let insideBracket = openImageBrackets > 0 || (openBrackets.last.map { $0 >= inactiveBelow } ?? false)
             var i = pos
             while i < chars.count, !chars[i].isWhitespace, chars[i] != "<", !(insideBracket && chars[i] == "]") { i += 1 }
             var url = String(chars[pos..<i])
@@ -427,15 +463,22 @@ struct InlineParser: Sendable {
         // MARK: Emphasis
 
         mutating func processEmphasis(from bottom: Int) {
+            // CommonMark's "openers bottom": once a closer of some kind found no opener, later closers
+            // of that kind needn't look below it again. Keeps the search linear.
+            var openersBottom: [Int: Int] = [:]
+            // Openers at or below `floor` would wrap content that is already nested too deeply.
+            var floor = bottom - 1
             var closerIndex = bottom
             while closerIndex < nodes.count {
                 guard case .delimiter(var closer) = nodes[closerIndex], closer.canClose else {
                     closerIndex += 1
                     continue
                 }
+                let kind = Self.delimiterKind(closer)
+                let limit = max(floor, openersBottom[kind] ?? bottom - 1)
                 var openerIndex = closerIndex - 1
                 var found: Int?
-                while openerIndex >= bottom {
+                while openerIndex > limit {
                     if case .delimiter(let opener) = nodes[openerIndex], opener.char == closer.char, opener.canOpen {
                         if closer.char == "~" {
                             if opener.count == closer.count { found = openerIndex; break }
@@ -449,6 +492,13 @@ struct InlineParser: Sendable {
                     openerIndex -= 1
                 }
                 guard let oi = found, case .delimiter(var opener) = nodes[oi] else {
+                    openersBottom[kind] = closerIndex - 1
+                    closerIndex += 1
+                    continue
+                }
+                let inner = Self.mergeText(nodes[(oi + 1)..<closerIndex].map(Self.toInline))
+                if InlineParser.nestingDepth(inner) >= InlineParser.maxNesting {
+                    floor = max(floor, oi)
                     closerIndex += 1
                     continue
                 }
@@ -464,7 +514,6 @@ struct InlineParser: Sendable {
                     use = 1
                     wrap = { .emphasis($0) }
                 }
-                let inner = Self.mergeText(nodes[(oi + 1)..<closerIndex].map(Self.toInline))
                 opener.count -= use
                 closer.count -= use
                 var replacement: [Node] = []
@@ -473,8 +522,15 @@ struct InlineParser: Sendable {
                 let newCloserIndex = oi + replacement.count
                 if closer.count > 0 { replacement.append(.delimiter(closer)) }
                 nodes.replaceSubrange(oi...closerIndex, with: replacement)
-                closerIndex = closer.count > 0 ? newCloserIndex : newCloserIndex
+                // Nodes between the opener and the closer are gone; bottoms past the opener move to it.
+                for (key, value) in openersBottom where value > oi { openersBottom[key] = oi }
+                closerIndex = newCloserIndex
             }
+        }
+
+        private static func delimiterKind(_ d: Delimiter) -> Int {
+            let char = d.char == "*" ? 0 : d.char == "_" ? 1 : 2
+            return char * 6 + (d.canOpen ? 3 : 0) + d.originalCount % 3
         }
 
         static func toInline(_ node: Node) -> MarkdownInline {
@@ -488,16 +544,20 @@ struct InlineParser: Sendable {
         static func mergeText(_ inlines: [MarkdownInline]) -> [MarkdownInline] {
             var out: [MarkdownInline] = []
             out.reserveCapacity(inlines.count)
+            // Adjacent text is gathered in one buffer: rebuilding the string per piece is quadratic.
+            var text = ""
             for inline in inlines {
                 if case .text(let t) = inline {
-                    if t.isEmpty { continue }
-                    if case .text(let prev)? = out.last {
-                        out[out.count - 1] = .text(prev + t)
-                        continue
-                    }
+                    text += t
+                    continue
+                }
+                if !text.isEmpty {
+                    out.append(.text(text))
+                    text = ""
                 }
                 out.append(inline)
             }
+            if !text.isEmpty { out.append(.text(text)) }
             return out
         }
 

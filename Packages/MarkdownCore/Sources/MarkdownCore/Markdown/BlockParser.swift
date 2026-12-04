@@ -8,6 +8,9 @@ import Foundation
 /// autolinks, alerts (`> [!NOTE]`), footnotes, YAML/TOML front matter and GitHub-compatible
 /// heading anchors.
 public enum MarkdownParser {
+    /// The deepest nesting of quotes, lists, details and HTML containers a document keeps.
+    public static let maxBlockNesting = 24
+
     public static func parse(_ source: String) -> MarkdownDocument {
         var lines = normalizeLines(source)
         let frontMatter = FrontMatter.extract(from: &lines)
@@ -24,7 +27,8 @@ public enum MarkdownParser {
         if let frontMatter {
             blocks.append(.frontMatter(language: frontMatter.language, text: frontMatter.text))
         }
-        for block in converter.convertBlocks(raw, slugger: &slugger) {
+        for converted in converter.convertBlocks(raw, slugger: &slugger) {
+            let block = converted.limitingNesting(to: maxBlockNesting)
             let index = blocks.count
             blocks.append(block)
             collectAnchors(in: block, index: index, anchors: &anchors, outline: &outline)
@@ -50,7 +54,7 @@ public enum MarkdownParser {
                 let content = converter.convertBlocks(blockParser.footnotes[label] ?? [], slugger: &slugger).map {
                     numbering.apply(to: $0, blockIndex: index)
                 }
-                blocks.append(.footnote(Footnote(number: next, label: label, blocks: content)))
+                blocks.append(MarkdownBlock.footnote(Footnote(number: next, label: label, blocks: content)).limitingNesting(to: maxBlockNesting))
                 anchors[Footnote.anchor(for: label)] = index
             }
             anchors.merge(numbering.referenceAnchors) { existing, _ in existing }
@@ -239,6 +243,22 @@ struct BlockParser {
     var references: [String: LinkReference] = [:]
     /// Normalized footnote label → its definition's blocks (the first definition wins).
     var footnotes: [String: [RawBlock]] = [:]
+    /// How many quotes, list items and footnotes enclose the lines being parsed.
+    private var depth = 0
+    /// Deeper nesting is kept as plain text. Unbounded nesting would let a few hundred bytes of
+    /// `>>>>…` exhaust the stack.
+    static let maxNesting = 16
+
+    /// Parses the content of a quote, list item or footnote, one level deeper.
+    private mutating func parseNested(_ lines: ArraySlice<String>) -> [RawBlock] {
+        guard depth < Self.maxNesting else {
+            let text = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n")
+            return text.isEmpty ? [] : [.paragraph(text)]
+        }
+        depth += 1
+        defer { depth -= 1 }
+        return parseBlocks(lines)
+    }
 
     mutating func parseBlocks(_ lines: ArraySlice<String>) -> [RawBlock] {
         var blocks: [RawBlock] = []
@@ -255,6 +275,8 @@ struct BlockParser {
         }
 
         while i < lines.endIndex {
+            // A document the reader has left stops parsing early; its result is thrown away.
+            if Task.isCancelled { break }
             let line = lines[i]
             if line.isBlankLine {
                 flush(&blocks, &paragraph, &self)
@@ -348,7 +370,7 @@ struct BlockParser {
                         break
                     }
                 }
-                blocks.append(.quote(parseBlocks(quoteLines[...])))
+                blocks.append(.quote(parseNested(quoteLines[...])))
                 continue
             }
 
@@ -484,7 +506,7 @@ struct BlockParser {
                     itemLines[0] = String(firstLine.dropFirst(min(4, firstLine.count)))
                 }
             }
-            items.append((checkbox, parseBlocks(itemLines[...])))
+            items.append((checkbox, parseNested(itemLines[...])))
         }
         return .list(ordered: first.ordered, start: first.number, tight: tight, items: items)
     }
@@ -550,7 +572,7 @@ struct BlockParser {
         }
         while noteLines.last?.isBlankLine == true { noteLines.removeLast() }
         let key = Footnote.normalize(label)
-        let blocks = parseBlocks(noteLines[...])
+        let blocks = parseNested(noteLines[...])
         if footnotes[key] == nil { footnotes[key] = blocks }
     }
 
