@@ -8,16 +8,19 @@ public struct MarkdownDocument: Sendable {
     public var anchors: [String: Int]
     /// Every heading in the document, in order.
     public var outline: [OutlineItem]
+    /// `title:` from YAML front matter, if the document has one.
+    public var metadataTitle: String?
 
-    public init(blocks: [MarkdownBlock], anchors: [String: Int], outline: [OutlineItem]) {
+    public init(blocks: [MarkdownBlock], anchors: [String: Int], outline: [OutlineItem], metadataTitle: String? = nil) {
         self.blocks = blocks
         self.anchors = anchors
         self.outline = outline
+        self.metadataTitle = metadataTitle
     }
 
-    /// The first H1 heading's text, if there is one.
+    /// The first H1 heading's text, or the front matter's title.
     public var title: String? {
-        outline.first(where: { $0.level == 1 })?.title
+        outline.first(where: { $0.level == 1 })?.title ?? metadataTitle
     }
 }
 
@@ -38,6 +41,27 @@ public enum MarkdownBlock: Sendable, Equatable {
     case table(MarkdownTable)
     case thematicBreak
     case html(String)
+    /// YAML (`---`) or TOML (`+++`) metadata at the top of the file, without its delimiters.
+    /// `language` is `yaml` or `toml`.
+    case frontMatter(language: String, text: String)
+    /// A footnote definition, collected at the end of the document in reference order.
+    case footnote(Footnote)
+}
+
+public struct Footnote: Sendable, Equatable {
+    /// 1-based, in the order the footnotes are first referenced.
+    public var number: Int
+    /// Normalized label (`[^Note]` → `note`).
+    public var label: String
+    public var blocks: [MarkdownBlock]
+
+    /// Anchor of the footnote itself: `[^1]` links here.
+    public static func anchor(for label: String) -> String { "fn-" + label }
+    /// Anchor of the first reference: the footnote's back link goes here.
+    public static func referenceAnchor(for label: String) -> String { "fnref-" + label }
+
+    /// Footnote labels match case-insensitively, like link labels.
+    static func normalize(_ label: String) -> String { label.lowercased() }
 }
 
 /// GitHub-style alert in a block quote: `> [!NOTE]`.
@@ -81,6 +105,8 @@ public indirect enum MarkdownInline: Sendable, Equatable {
     case html(String)
     /// An invisible named anchor, from `<a id="…">` or `<a name="…">`.
     case anchor(String)
+    /// `[^label]`, numbered in reference order once the whole document is parsed.
+    case footnoteReference(label: String, number: Int)
 }
 
 extension Array where Element == MarkdownInline {
@@ -100,12 +126,38 @@ extension MarkdownInline {
         case .link(_, _, let c): out += c.plainText
         case .image(_, let alt, _): out += alt
         case .softBreak, .lineBreak: out += " "
-        case .html, .anchor: break
+        case .html, .anchor, .footnoteReference: break
         }
     }
 }
 
 extension MarkdownBlock {
+    /// The block with `transform` applied to every run of inline content, nested blocks included.
+    func mappingInlines(_ transform: ([MarkdownInline]) -> [MarkdownInline]) -> MarkdownBlock {
+        switch self {
+        case .heading(let level, let content, let anchor):
+            return .heading(level: level, content: transform(content), anchor: anchor)
+        case .paragraph(let content):
+            return .paragraph(transform(content))
+        case .blockQuote(let blocks, let callout):
+            return .blockQuote(blocks.map { $0.mappingInlines(transform) }, callout: callout)
+        case .list(var list):
+            for i in list.items.indices {
+                list.items[i].blocks = list.items[i].blocks.map { $0.mappingInlines(transform) }
+            }
+            return .list(list)
+        case .table(var table):
+            table.header = table.header.map(transform)
+            table.rows = table.rows.map { $0.map(transform) }
+            return .table(table)
+        case .footnote(var note):
+            note.blocks = note.blocks.map { $0.mappingInlines(transform) }
+            return .footnote(note)
+        case .codeBlock, .thematicBreak, .html, .frontMatter:
+            return self
+        }
+    }
+
     /// Searchable text of the block, including nested blocks.
     public var plainText: String {
         switch self {
@@ -117,7 +169,8 @@ extension MarkdownBlock {
             let cells = t.header + t.rows.flatMap { $0 }
             return cells.map(\.plainText).joined(separator: " ")
         case .thematicBreak: return ""
-        case .html(let s): return s
+        case .html(let s), .frontMatter(_, let s): return s
+        case .footnote(let note): return note.blocks.map(\.plainText).joined(separator: "\n")
         }
     }
 }

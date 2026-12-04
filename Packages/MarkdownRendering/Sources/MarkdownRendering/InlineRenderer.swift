@@ -84,6 +84,14 @@ enum InlineRenderer {
                 applyHTML(tag, style: &style, stack: &htmlStack)
             case .anchor:
                 break
+            case .footnoteReference(let label, let number):
+                var s = style
+                s.link = InternalLink.url(for: "#" + Footnote.anchor(for: label))
+                s.textStyle = smaller(smaller(style.textStyle))
+                s.weight = .semibold
+                s.superscript = true
+                // Thin spaces on both sides widen the tap target of a one-digit superscript.
+                out.append(leaf("\u{2009}\(number)\u{2009}", s))
             }
         }
     }

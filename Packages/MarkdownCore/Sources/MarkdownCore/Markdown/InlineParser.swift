@@ -5,13 +5,16 @@ import Foundation
 /// strikethrough and bare-URL autolinks.
 struct InlineParser: Sendable {
     let references: [String: LinkReference]
+    /// Normalized labels of the document's footnote definitions; `[^x]` without one stays text.
+    let footnotes: Set<String>
 
-    init(references: [String: LinkReference]) {
+    init(references: [String: LinkReference], footnotes: Set<String> = []) {
         self.references = references
+        self.footnotes = footnotes
     }
 
     func parse(_ text: String) -> [MarkdownInline] {
-        var state = State(chars: Array(text), references: references)
+        var state = State(chars: Array(text), references: references, footnotes: footnotes)
         state.run()
         return state.finish()
     }
@@ -35,13 +38,15 @@ struct InlineParser: Sendable {
     fileprivate struct State {
         let chars: [Character]
         let references: [String: LinkReference]
+        let footnotes: Set<String>
         var pos = 0
         var nodes: [Node] = []
         var pendingText = ""
 
-        init(chars: [Character], references: [String: LinkReference]) {
+        init(chars: [Character], references: [String: LinkReference], footnotes: Set<String>) {
             self.chars = chars
             self.references = references
+            self.footnotes = footnotes
         }
 
         var atEnd: Bool { pos >= chars.count }
@@ -74,9 +79,14 @@ struct InlineParser: Sendable {
                         pendingText.append(c); pos += 1
                     }
                 case "[":
-                    flushText()
-                    nodes.append(.bracket(isImage: false, active: true, textStart: pos))
-                    pos += 1
+                    if let (label, end) = footnoteReference(at: pos) {
+                        append(.footnoteReference(label: label, number: 0))
+                        pos = end
+                    } else {
+                        flushText()
+                        nodes.append(.bracket(isImage: false, active: true, textStart: pos))
+                        pos += 1
+                    }
                 case "]": handleCloseBracket()
                 case "<": handleAngle()
                 case "&": handleEntity()
@@ -97,6 +107,19 @@ struct InlineParser: Sendable {
         }
 
         // MARK: Handlers
+
+        /// `[^label]` for a defined footnote: its normalized label and the index after `]`.
+        func footnoteReference(at start: Int) -> (String, Int)? {
+            guard !footnotes.isEmpty, char(at: start + 1) == "^" else { return nil }
+            var i = start + 2
+            while i < chars.count, chars[i] != "]" {
+                if chars[i].isWhitespace || chars[i] == "[" { return nil }
+                i += 1
+            }
+            guard i < chars.count, i > start + 2 else { return nil }
+            let label = Footnote.normalize(String(chars[(start + 2)..<i]))
+            return footnotes.contains(label) ? (label, i + 1) : nil
+        }
 
         mutating func handleBackslash() {
             if let next = char(at: pos + 1) {

@@ -5,27 +5,58 @@ import Foundation
 /// Supports CommonMark block structure (ATX/setext headings, fenced and indented code,
 /// block quotes, nested lists, thematic breaks, HTML blocks, link reference definitions)
 /// plus the GitHub extensions used by real-world docs: tables, task lists, strikethrough,
-/// autolinks, alerts (`> [!NOTE]`) and GitHub-compatible heading anchors.
+/// autolinks, alerts (`> [!NOTE]`), footnotes, YAML/TOML front matter and GitHub-compatible
+/// heading anchors.
 public enum MarkdownParser {
     public static func parse(_ source: String) -> MarkdownDocument {
-        let lines = normalizeLines(source)
+        var lines = normalizeLines(source)
+        let frontMatter = FrontMatter.extract(from: &lines)
         var blockParser = BlockParser()
         let raw = blockParser.parseBlocks(lines[...])
-        let inlineParser = InlineParser(references: blockParser.references)
+        let inlineParser = InlineParser(references: blockParser.references, footnotes: Set(blockParser.footnotes.keys))
         var slugger = Slugger()
         var converter = BlockConverter(inlineParser: inlineParser)
         var blocks: [MarkdownBlock] = []
         var anchors: [String: Int] = [:]
         var outline: [OutlineItem] = []
-        blocks.reserveCapacity(raw.count)
+        blocks.reserveCapacity(raw.count + 1)
 
+        if let frontMatter {
+            blocks.append(.frontMatter(language: frontMatter.language, text: frontMatter.text))
+        }
         for rawBlock in raw {
             let index = blocks.count
             let block = converter.convert(rawBlock, slugger: &slugger)
             blocks.append(block)
             collectAnchors(in: block, index: index, anchors: &anchors, outline: &outline)
         }
-        return MarkdownDocument(blocks: blocks, anchors: anchors, outline: outline)
+
+        if !blockParser.footnotes.isEmpty {
+            // Number references in reading order, then append the referenced footnotes in that
+            // order (GitHub drops definitions nothing refers to). A footnote may itself refer to
+            // a later one, so the list can grow while it's being walked.
+            var numbering = FootnoteNumbering()
+            for i in blocks.indices { blocks[i] = numbering.apply(to: blocks[i], blockIndex: i) }
+            var next = 0
+            if !numbering.order.isEmpty, anchors["footnotes"] == nil {
+                // A "Footnotes" entry at the document's section level, so the outline reaches them.
+                let level = outline.map(\.level).filter { $0 > 1 }.min() ?? 2
+                outline.append(OutlineItem(level: level, title: "Footnotes", anchor: "footnotes", blockIndex: blocks.count))
+                anchors["footnotes"] = blocks.count
+            }
+            while next < numbering.order.count {
+                let label = numbering.order[next]
+                next += 1
+                let index = blocks.count
+                let content = (blockParser.footnotes[label] ?? []).map {
+                    numbering.apply(to: converter.convert($0, slugger: &slugger), blockIndex: index)
+                }
+                blocks.append(.footnote(Footnote(number: next, label: label, blocks: content)))
+                anchors[Footnote.anchor(for: label)] = index
+            }
+            anchors.merge(numbering.referenceAnchors) { existing, _ in existing }
+        }
+        return MarkdownDocument(blocks: blocks, anchors: anchors, outline: outline, metadataTitle: frontMatter?.title)
     }
 
     static func normalizeLines(_ source: String) -> [String] {
@@ -81,7 +112,7 @@ public enum MarkdownParser {
             for name in HTMLSupport.anchorNames(in: html) where anchors[name] == nil {
                 anchors[name] = index
             }
-        case .table, .codeBlock, .thematicBreak:
+        case .table, .codeBlock, .thematicBreak, .frontMatter, .footnote:
             break
         }
     }
@@ -111,6 +142,90 @@ indirect enum RawBlock {
     case html(String)
 }
 
+// MARK: - Front matter
+
+enum FrontMatter {
+    /// Removes a leading `---` … `---` (YAML) or `+++` … `+++` (TOML) block and returns it.
+    /// Only a block whose first line looks like `key: value` / `key = value` counts, so a document
+    /// that merely opens with a horizontal rule is left alone.
+    static func extract(from lines: inout [String]) -> (language: String, text: String, title: String?)? {
+        guard let opener = lines.first?.trimmingCharacters(in: .whitespaces), opener == "---" || opener == "+++" else {
+            return nil
+        }
+        let yaml = opener == "---"
+        let closers: Set<String> = yaml ? ["---", "..."] : ["+++"]
+        guard let end = lines.indices.dropFirst().first(where: { closers.contains(lines[$0].trimmingCharacters(in: .whitespaces)) }),
+              end > 1, isKeyValue(lines[1], yaml: yaml) else {
+            return nil
+        }
+        let body = Array(lines[1..<end])
+        lines.removeSubrange(0...end)
+        return (yaml ? "yaml" : "toml", body.joined(separator: "\n"), title(in: body, yaml: yaml))
+    }
+
+    private static func isKeyValue(_ line: String, yaml: Bool) -> Bool {
+        let pattern = yaml ? #"^[A-Za-z0-9_][\w\- ]*:(\s|$)"# : #"^([A-Za-z0-9_][\w\-]*\s*=|\[)"#
+        return line.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static func title(in body: [String], yaml: Bool) -> String? {
+        let pattern = yaml ? #"^title\s*:\s*(.+)$"# : #"^title\s*=\s*(.+)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        for line in body {
+            let range = NSRange(line.startIndex..., in: line)
+            guard let match = regex.firstMatch(in: line, range: range),
+                  let valueRange = Range(match.range(at: 1), in: line) else { continue }
+            var value = line[valueRange].trimmingCharacters(in: .whitespaces)
+            if value.count >= 2, let f = value.first, f == value.last, f == "\"" || f == "'" {
+                value = String(value.dropFirst().dropLast())
+            }
+            return value.isEmpty ? nil : value
+        }
+        return nil
+    }
+}
+
+// MARK: - Footnote numbering
+
+/// Gives each `[^label]` its number, in the order footnotes are first referenced.
+struct FootnoteNumbering {
+    private(set) var order: [String] = []
+    private var numbers: [String: Int] = [:]
+    /// `fnref-label` → block holding the first reference, for the footnote's back link.
+    private(set) var referenceAnchors: [String: Int] = [:]
+
+    mutating func apply(to block: MarkdownBlock, blockIndex: Int) -> MarkdownBlock {
+        block.mappingInlines { number($0, blockIndex: blockIndex) }
+    }
+
+    private mutating func number(_ inlines: [MarkdownInline], blockIndex: Int) -> [MarkdownInline] {
+        var out: [MarkdownInline] = []
+        out.reserveCapacity(inlines.count)
+        for inline in inlines {
+            switch inline {
+            case .footnoteReference(let label, _):
+                let n: Int
+                if let existing = numbers[label] {
+                    n = existing
+                } else {
+                    order.append(label)
+                    n = order.count
+                    numbers[label] = n
+                    referenceAnchors[Footnote.referenceAnchor(for: label)] = blockIndex
+                }
+                out.append(.footnoteReference(label: label, number: n))
+            case .emphasis(let c): out.append(.emphasis(number(c, blockIndex: blockIndex)))
+            case .strong(let c): out.append(.strong(number(c, blockIndex: blockIndex)))
+            case .strikethrough(let c): out.append(.strikethrough(number(c, blockIndex: blockIndex)))
+            case .link(let destination, let title, let c):
+                out.append(.link(destination: destination, title: title, content: number(c, blockIndex: blockIndex)))
+            default: out.append(inline)
+            }
+        }
+        return out
+    }
+}
+
 struct LinkReference: Sendable {
     var destination: String
     var title: String?
@@ -120,6 +235,8 @@ struct LinkReference: Sendable {
 
 struct BlockParser {
     var references: [String: LinkReference] = [:]
+    /// Normalized footnote label → its definition's blocks (the first definition wins).
+    var footnotes: [String: [RawBlock]] = [:]
 
     mutating func parseBlocks(_ lines: ArraySlice<String>) -> [RawBlock] {
         var blocks: [RawBlock] = []
@@ -198,6 +315,13 @@ struct BlockParser {
                 flush(&blocks, &paragraph, &self)
                 blocks.append(.thematicBreak)
                 i += 1
+                continue
+            }
+
+            if let (label, firstLine) = Self.footnoteDefinition(trimmed) {
+                flush(&blocks, &paragraph, &self)
+                i += 1
+                parseFootnote(label: label, firstLine: firstLine, lines: lines, from: &i)
                 continue
             }
 
@@ -390,6 +514,44 @@ struct BlockParser {
         return false
     }
 
+    // MARK: Footnote definitions
+
+    /// `[^label]: text`, with continuation paragraphs indented by four spaces.
+    static func footnoteDefinition(_ line: Substring) -> (label: String, firstLine: String)? {
+        guard line.hasPrefix("[^"), let close = line.firstIndex(of: "]") else { return nil }
+        let label = line[line.index(line.startIndex, offsetBy: 2)..<close]
+        let colon = line.index(after: close)
+        guard !label.isEmpty, !label.contains(where: \.isWhitespace), colon < line.endIndex, line[colon] == ":" else {
+            return nil
+        }
+        let rest = line[line.index(after: colon)...].drop(while: { $0 == " " })
+        return (String(label), String(rest))
+    }
+
+    private mutating func parseFootnote(label: String, firstLine: String, lines: ArraySlice<String>, from i: inout Int) {
+        var noteLines = [firstLine]
+        var previousBlank = false
+        while i < lines.endIndex {
+            let l = lines[i]
+            if l.isBlankLine {
+                noteLines.append("")
+                previousBlank = true
+            } else if l.leadingSpaces >= 4 {
+                noteLines.append(String(l.droppingLeadingSpaces(4)))
+                previousBlank = false
+            } else if !previousBlank, !Self.startsBlock(l) {
+                noteLines.append(String(l.droppingLeadingSpaces(l.leadingSpaces)))  // lazy continuation
+            } else {
+                break
+            }
+            i += 1
+        }
+        while noteLines.last?.isBlankLine == true { noteLines.removeLast() }
+        let key = Footnote.normalize(label)
+        let blocks = parseBlocks(noteLines[...])
+        if footnotes[key] == nil { footnotes[key] = blocks }
+    }
+
     // MARK: Link reference definitions
 
     /// Removes `[label]: destination "title"` lines from the start of a paragraph.
@@ -413,7 +575,7 @@ struct BlockParser {
     private static func parseReference(_ line: String) -> (label: String, destination: String, title: String?)? {
         guard let close = line.range(of: "]:") else { return nil }
         let label = String(line[line.index(after: line.startIndex)..<close.lowerBound])
-        guard !label.isEmpty, !label.contains("]") else { return nil }
+        guard !label.isEmpty, !label.contains("]"), !label.hasPrefix("^") else { return nil }
         let rest = line[close.upperBound...].trimmingCharacters(in: .whitespaces)
         guard !rest.isEmpty else { return nil }
         var destination: String
@@ -488,6 +650,7 @@ struct BlockParser {
             || isThematicBreak(t)
             || t.hasPrefix(">")
             || ListMarker(t) != nil
+            || footnoteDefinition(t) != nil
             || (t.hasPrefix("<") && HTMLSupport.isBlockStart(t) && !t.hasPrefix("<a"))
     }
 

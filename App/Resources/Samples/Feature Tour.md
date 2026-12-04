@@ -1,6 +1,11 @@
+---
+title: Feature Tour
+description: Everything Markdown Viewer renders, in one document.
+tags: [markdown, mermaid, syntax-highlighting]
+---
 # Feature Tour
 
-A quick tour of everything **Markdown Viewer** renders natively — no web views. Tap the list icon (top right) for the table of contents, the magnifier to search, or any link below to jump.
+A quick tour of everything **Markdown Viewer** renders natively — no web views.[^native] The *Metadata* row above is this file's YAML front matter; tap it to see the fields. Tap the list icon (top right) for the table of contents, the magnifier to search, or any link below to jump.
 
 - [Text formatting](#text-formatting)
 - [Code with syntax highlighting](#code-with-syntax-highlighting)
@@ -12,6 +17,7 @@ A quick tour of everything **Markdown Viewer** renders natively — no web views
   - [Pie chart](#pie-chart)
 - [Lists, quotes and callouts](#lists-quotes-and-callouts)
 - [Links to the web](#links-to-the-web)
+- [Footnotes](#footnotes)
 
 ---
 
@@ -22,6 +28,8 @@ Links work too: [Swift.org](https://swift.org), an autolink https://www.rust-lan
 
 Hard line breaks end with two spaces  
 like this one.
+
+Footnotes are numbered in the order you meet them.[^order] Tap a number to jump to its note, and the ↩︎ arrow beside the note to come back.[^back]
 
 ## Code With Syntax Highlighting
 
@@ -194,3 +202,9 @@ Everything else opens in the built-in web viewer:
 
 > [!TIP]
 > To open any Markdown URL, tap **+** › **Open URL…** in the library. Documents you've read from the web are listed under *From the Web* and stay readable offline.
+
+[^native]: Diagrams, tables and code are drawn with SwiftUI. Only links to web pages, PDFs and media use WebKit.
+[^order]: Definitions can sit anywhere in the file, in any order. Ones nothing refers to are left out, as on GitHub.
+[^back]: A footnote can have several paragraphs.
+
+    Indent the extra ones by four spaces, like this.

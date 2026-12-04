@@ -47,6 +47,10 @@ public struct BlockView: View {
                 .padding(.vertical, 8)
         case .html(let html):
             HTMLBlockView(html: html)
+        case .frontMatter(let language, let text):
+            FrontMatterView(language: language, text: text)
+        case .footnote(let note):
+            FootnoteView(note: note, depth: depth)
         }
     }
 
@@ -197,6 +201,77 @@ struct ListBlockView: View {
         } else {
             Text(["•", "◦", "▪︎"][depth % 3])
                 .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Document metadata, collapsed by default: readers rarely need it, but it shouldn't vanish.
+struct FrontMatterView: View {
+    let language: String
+    let text: String
+    @State private var expanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            CodeBlockView(language: language, code: text)
+                .padding(.top, 6)
+        } label: {
+            Label {
+                Text(summary).lineLimit(1)
+            } icon: {
+                Image(systemName: "list.bullet.rectangle")
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+        }
+        .tint(.secondary)
+        .padding(.bottom, 4)
+    }
+
+    /// "Metadata · title, date, tags"
+    private var summary: String {
+        let separator: Character = language == "toml" ? "=" : ":"
+        let keys = text.split(separator: "\n").compactMap { line -> String? in
+            guard let first = line.first, first.isLetter || first.isNumber || first == "_",
+                  let end = line.firstIndex(of: separator) else { return nil }
+            let key = line[..<end].trimmingCharacters(in: .whitespaces)
+            return key.contains(" ") ? nil : key
+        }
+        return keys.isEmpty ? "Metadata" : "Metadata · " + keys.prefix(6).joined(separator: ", ")
+    }
+}
+
+/// One footnote at the end of the document. The first one starts the "Footnotes" section.
+struct FootnoteView: View {
+    let note: Footnote
+    let depth: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if note.number == 1 {
+                VStack(alignment: .leading, spacing: 8) {
+                    Rectangle().fill(Color.hairline).frame(height: 1)
+                    Text("Footnotes")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .padding(.top, 16)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(note.number).")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 22, alignment: .trailing)
+                BlockStack(blocks: note.blocks, depth: depth + 1, spacing: 8)
+                if let back = InternalLink.url(for: "#" + Footnote.referenceAnchor(for: note.label)) {
+                    Link(destination: back) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .accessibilityLabel("Back to reference \(note.number)")
+                }
+            }
         }
     }
 }

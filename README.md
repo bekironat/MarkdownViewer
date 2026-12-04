@@ -4,7 +4,7 @@ A fully native Markdown reader. It uses SwiftUI and Swift only: no web views and
 
 ## Features
 
-- **Markdown**: CommonMark blocks and inlines plus GitHub extensions: tables (with alignment), task lists, strikethrough, autolinks, footnote-style reference links, `> [!NOTE]` alerts, and inline HTML such as `<kbd>`, `<sub>`, `<sup>`, `<br>`, `<a id>`.
+- **Markdown**: CommonMark blocks and inlines plus GitHub extensions: tables (with alignment), task lists, strikethrough, autolinks, reference links, footnotes (`[^1]`, numbered in reading order, with links both ways), `> [!NOTE]` alerts, YAML/TOML front matter (shown as a collapsed Metadata row; its `title` is used when there's no H1), and inline HTML such as `<kbd>`, `<sub>`, `<sup>`, `<br>`, `<a id>`.
 - **Code**: syntax highlighting with Xcode-like light and dark themes. Supported languages are Swift, Rust, Kotlin, Java, C/C++/Obj-C/Metal, Python, JS/TS, Go, Bash, JSON, TOML, YAML, SQL, WAT, HTML/XML, CSS, Ruby, Dockerfile and diff. Code blocks also have a copy button, optional line wrapping and line numbers.
 - **Mermaid**, drawn natively with SwiftUI `Canvas` and Swift Charts:
   - flowchart / graph (all node shapes, edge styles and labels, subgraphs, TD/LR/BT/RL)
