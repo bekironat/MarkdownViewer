@@ -5,6 +5,7 @@ A fully native Markdown reader. It uses SwiftUI and Swift only: no web views and
 ## Features
 
 - **Markdown**: CommonMark blocks and inlines plus GitHub extensions: tables (with alignment), task lists, strikethrough, autolinks, reference links, footnotes (`[^1]`, numbered in reading order, with links both ways), `> [!NOTE]` alerts, YAML/TOML front matter (shown as a collapsed Metadata row; its `title` is used when there's no H1), and inline HTML such as `<kbd>`, `<sub>`, `<sup>`, `<br>`, `<a id>`.
+- **HTML blocks**: the HTML that READMEs use is rendered natively: centered logos and badge rows (`<p align="center">`, `<div>`, `<img width>`), `<picture>` light/dark sources, collapsible `<details>`/`<summary>` around Markdown, `<h1>`–`<h6>` (in the outline), `<table>`, `<pre>`, lists and `<a>` links. shields.io badges load as PNG; other SVG images show their alt text.
 - **Code**: syntax highlighting with Xcode-like light and dark themes. Supported languages are Swift, Rust, Kotlin, Java, C/C++/Obj-C/Metal, Python, JS/TS, Go, Bash, JSON, TOML, YAML, SQL, WAT, HTML/XML, CSS, Ruby, Dockerfile and diff. Code blocks also have a copy button, optional line wrapping and line numbers.
 - **Mermaid**, drawn natively with SwiftUI `Canvas` and Swift Charts:
   - flowchart / graph (all node shapes, edge styles and labels, subgraphs, TD/LR/BT/RL)

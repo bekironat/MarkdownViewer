@@ -103,7 +103,30 @@ struct InlineParser: Sendable {
 
         mutating func finish() -> [MarkdownInline] {
             processEmphasis(from: 0)
-            return Self.mergeText(nodes.map(Self.toInline))
+            return Self.wrapHTMLLinks(Self.mergeText(nodes.map(Self.toInline)))
+        }
+
+        /// Inline `<a href="…">text</a>` becomes a real link.
+        static func wrapHTMLLinks(_ inlines: [MarkdownInline]) -> [MarkdownInline] {
+            guard inlines.contains(where: { if case .html(let t) = $0 { return t.lowercased().hasPrefix("<a ") }; return false })
+            else { return inlines }
+            var out: [MarkdownInline] = []
+            var i = 0
+            while i < inlines.count {
+                if case .html(let tag) = inlines[i], tag.lowercased().hasPrefix("<a "),
+                   let href = HTMLSupport.attribute("href", in: tag),
+                   let close = inlines[(i + 1)...].firstIndex(where: {
+                       if case .html(let t) = $0 { return t.lowercased().hasPrefix("</a") }; return false
+                   }) {
+                    out.append(.link(destination: Entities.decode(href), title: HTMLSupport.attribute("title", in: tag),
+                                     content: Array(inlines[(i + 1)..<close])))
+                    i = close + 1
+                } else {
+                    out.append(inlines[i])
+                    i += 1
+                }
+            }
+            return out
         }
 
         // MARK: Handlers
@@ -241,7 +264,12 @@ struct InlineParser: Sendable {
             if isImage {
                 nodes.append(.inline(.image(source: dest, alt: content.plainText, title: title)))
             } else {
-                nodes.append(.inline(.link(destination: dest, title: title, content: content)))
+                // Links can't nest: an autolinked URL in the link text is just text.
+                let flattened = content.flatMap { inline -> [MarkdownInline] in
+                    if case .link(_, _, let inner) = inline { return inner }
+                    return [inline]
+                }
+                nodes.append(.inline(.link(destination: dest, title: title, content: flattened)))
                 // No links inside links: deactivate earlier openers.
                 for i in nodes.indices {
                     if case .bracket(false, _, let ts) = nodes[i] { nodes[i] = .bracket(isImage: false, active: false, textStart: ts) }
@@ -332,7 +360,10 @@ struct InlineParser: Sendable {
                               HTMLSupport.attribute("href", in: tagText) == nil {
                         append(.anchor(anchor))
                     } else if name == "img", let src = HTMLSupport.attribute("src", in: tagText) {
-                        append(.image(source: src, alt: HTMLSupport.attribute("alt", in: tagText) ?? "", title: nil))
+                        let attributes = HTMLTreeBuilder.attributes(in: tagText, after: "img")
+                        append(.image(source: src, alt: attributes["alt"] ?? "", title: attributes["title"],
+                                      width: attributes["width"].flatMap { Double($0.replacingOccurrences(of: "px", with: "")) },
+                                      height: attributes["height"].flatMap { Double($0.replacingOccurrences(of: "px", with: "")) }))
                     } else {
                         append(.html(tagText))
                     }
@@ -371,8 +402,10 @@ struct InlineParser: Sendable {
             let rest = String(chars[pos..<min(chars.count, pos + 8)]).lowercased()
             let hasScheme = rest.hasPrefix("https://") || rest.hasPrefix("http://")
             guard hasScheme || rest.hasPrefix("www.") else { return false }
+            // Inside an open `[`, the URL ends at `]` so `[https://x](https://x)` stays a link.
+            let insideBracket = nodes.contains { if case .bracket(_, true, _) = $0 { return true }; return false }
             var i = pos
-            while i < chars.count, !chars[i].isWhitespace, chars[i] != "<" { i += 1 }
+            while i < chars.count, !chars[i].isWhitespace, chars[i] != "<", !(insideBracket && chars[i] == "]") { i += 1 }
             var url = String(chars[pos..<i])
             // Trim trailing punctuation and unbalanced closing parens.
             while let last = url.last {

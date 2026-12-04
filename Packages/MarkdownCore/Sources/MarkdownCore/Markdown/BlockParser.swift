@@ -24,9 +24,8 @@ public enum MarkdownParser {
         if let frontMatter {
             blocks.append(.frontMatter(language: frontMatter.language, text: frontMatter.text))
         }
-        for rawBlock in raw {
+        for block in converter.convertBlocks(raw, slugger: &slugger) {
             let index = blocks.count
-            let block = converter.convert(rawBlock, slugger: &slugger)
             blocks.append(block)
             collectAnchors(in: block, index: index, anchors: &anchors, outline: &outline)
         }
@@ -48,8 +47,8 @@ public enum MarkdownParser {
                 let label = numbering.order[next]
                 next += 1
                 let index = blocks.count
-                let content = (blockParser.footnotes[label] ?? []).map {
-                    numbering.apply(to: converter.convert($0, slugger: &slugger), blockIndex: index)
+                let content = converter.convertBlocks(blockParser.footnotes[label] ?? [], slugger: &slugger).map {
+                    numbering.apply(to: $0, blockIndex: index)
                 }
                 blocks.append(.footnote(Footnote(number: next, label: label, blocks: content)))
                 anchors[Footnote.anchor(for: label)] = index
@@ -102,7 +101,10 @@ public enum MarkdownParser {
             collectInlineAnchors(content, index: index, anchors: &anchors)
         case .paragraph(let content):
             collectInlineAnchors(content, index: index, anchors: &anchors)
-        case .blockQuote(let blocks, _):
+        case .blockQuote(let blocks, _), .container(_, let blocks):
+            for b in blocks { collectAnchors(in: b, index: index, anchors: &anchors, outline: &outline) }
+        case .details(let summary, let blocks, _):
+            collectInlineAnchors(summary, index: index, anchors: &anchors)
             for b in blocks { collectAnchors(in: b, index: index, anchors: &anchors, outline: &outline) }
         case .list(let list):
             for item in list.items {

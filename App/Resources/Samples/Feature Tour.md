@@ -17,6 +17,7 @@ A quick tour of everything **Markdown Viewer** renders natively — no web views
   - [Pie chart](#pie-chart)
 - [Lists, quotes and callouts](#lists-quotes-and-callouts)
 - [Links to the web](#links-to-the-web)
+- [HTML in Markdown](#html-in-markdown)
 - [Footnotes](#footnotes)
 
 ---
@@ -202,6 +203,41 @@ Everything else opens in the built-in web viewer:
 
 > [!TIP]
 > To open any Markdown URL, tap **+** › **Open URL…** in the library. Documents you've read from the web are listed under *From the Web* and stay readable offline.
+
+## HTML in Markdown
+
+GitHub READMEs lean on HTML. Centered logos, badge rows, collapsible sections and HTML tables all render natively:
+
+<p align="center">
+  <img src="https://github.com/swiftlang.png?size=160" width="80" alt="Swift logo">
+</p>
+
+<p align="center">
+  <a href="https://www.swift.org"><img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6"></a>
+  <a href="https://developer.apple.com/ios/"><img src="https://img.shields.io/badge/iOS-18%2B-blue" alt="iOS 18+"></a>
+  <a href="#footnotes"><img src="https://img.shields.io/badge/footnotes-supported-brightgreen" alt="Footnotes supported"></a>
+</p>
+
+<details>
+<summary>Click to expand a <b>collapsible section</b></summary>
+
+Markdown inside `<details>` still works:
+
+- **Lists**, `code` and [links](#feature-tour)
+- Even another code block:
+
+```swift
+print("Hello from inside <details>")
+```
+
+</details>
+
+<table>
+  <tr><th>HTML</th><th>Renders as</th></tr>
+  <tr><td><code>&lt;details&gt;</code></td><td>A collapsible section</td></tr>
+  <tr><td><code>&lt;p align="center"&gt;</code></td><td>Centered content</td></tr>
+  <tr><td><code>&lt;picture&gt;</code></td><td>The image for the current light or dark appearance</td></tr>
+</table>
 
 [^native]: Diagrams, tables and code are drawn with SwiftUI. Only links to web pages, PDFs and media use WebKit.
 [^order]: Definitions can sit anywhere in the file, in any order. Ones nothing refers to are left out, as on GitHub.

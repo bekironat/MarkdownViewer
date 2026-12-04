@@ -46,6 +46,14 @@ public enum MarkdownBlock: Sendable, Equatable {
     case frontMatter(language: String, text: String)
     /// A footnote definition, collected at the end of the document in reference order.
     case footnote(Footnote)
+    /// Blocks from HTML that share an alignment, e.g. `<p align="center">` or `<div>` around Markdown.
+    case container(alignment: BlockAlignment, blocks: [MarkdownBlock])
+    /// `<details><summary>…</summary>…</details>`: a collapsible section.
+    case details(summary: [MarkdownInline], blocks: [MarkdownBlock], isOpen: Bool)
+}
+
+public enum BlockAlignment: String, Sendable, Equatable {
+    case leading, center, trailing
 }
 
 public struct Footnote: Sendable, Equatable {
@@ -99,7 +107,8 @@ public indirect enum MarkdownInline: Sendable, Equatable {
     case strong([MarkdownInline])
     case strikethrough([MarkdownInline])
     case link(destination: String, title: String?, content: [MarkdownInline])
-    case image(source: String, alt: String, title: String?)
+    /// `width`/`height` come from HTML `<img>` attributes, in points.
+    case image(source: String, alt: String, title: String?, width: Double? = nil, height: Double? = nil)
     case softBreak
     case lineBreak
     case html(String)
@@ -124,7 +133,7 @@ extension MarkdownInline {
         case .text(let s), .code(let s): out += s
         case .emphasis(let c), .strong(let c), .strikethrough(let c): out += c.plainText
         case .link(_, _, let c): out += c.plainText
-        case .image(_, let alt, _): out += alt
+        case .image(_, let alt, _, _, _): out += alt
         case .softBreak, .lineBreak: out += " "
         case .html, .anchor, .footnoteReference: break
         }
@@ -153,6 +162,10 @@ extension MarkdownBlock {
         case .footnote(var note):
             note.blocks = note.blocks.map { $0.mappingInlines(transform) }
             return .footnote(note)
+        case .container(let alignment, let blocks):
+            return .container(alignment: alignment, blocks: blocks.map { $0.mappingInlines(transform) })
+        case .details(let summary, let blocks, let isOpen):
+            return .details(summary: transform(summary), blocks: blocks.map { $0.mappingInlines(transform) }, isOpen: isOpen)
         case .codeBlock, .thematicBreak, .html, .frontMatter:
             return self
         }
@@ -171,6 +184,9 @@ extension MarkdownBlock {
         case .thematicBreak: return ""
         case .html(let s), .frontMatter(_, let s): return s
         case .footnote(let note): return note.blocks.map(\.plainText).joined(separator: "\n")
+        case .container(_, let blocks): return blocks.map(\.plainText).joined(separator: "\n")
+        case .details(let summary, let blocks, _):
+            return ([summary.plainText] + blocks.map(\.plainText)).joined(separator: "\n")
         }
     }
 }

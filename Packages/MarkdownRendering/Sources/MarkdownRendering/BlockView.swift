@@ -5,6 +5,8 @@ public struct BlockView: View {
     let block: MarkdownBlock
     var depth = 0
     @Environment(\.renderContext) private var context
+    @Environment(\.blockAlignment) private var alignment
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(block: MarkdownBlock, depth: Int = 0) {
         self.block = block
@@ -16,17 +18,14 @@ public struct BlockView: View {
         case .heading(let level, let content, _):
             HeadingView(level: level, content: content)
         case .paragraph(let inlines):
-            if let images = Self.standaloneImages(inlines) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(images.enumerated()), id: \.offset) { _, image in
-                        ImageBlockView(source: image.source, alt: image.alt)
-                    }
-                }
-            } else {
+            if let images = Self.standaloneImages(inlines, colorScheme: colorScheme) {
+                if !images.isEmpty { ImageRow(images: images) }
+            } else if block.hasVisibleContent {
                 Text(InlineRenderer.render(inlines, searchTerm: context.searchTerm))
                     .lineSpacing(3)
+                    .multilineTextAlignment(alignment.textAlignment)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
             }
         case .codeBlock(let language, let code):
             if language == "mermaid" {
@@ -51,23 +50,43 @@ public struct BlockView: View {
             FrontMatterView(language: language, text: text)
         case .footnote(let note):
             FootnoteView(note: note, depth: depth)
+        case .container(let containerAlignment, let blocks):
+            // A plain grouping (leading) keeps the alignment it's inside.
+            BlockStack(blocks: blocks, depth: depth, spacing: 10)
+                .environment(\.blockAlignment, containerAlignment == .leading ? alignment : containerAlignment)
+        case .details(let summary, let blocks, let isOpen):
+            DetailsView(summary: summary, blocks: blocks, isOpen: isOpen, depth: depth)
         }
     }
 
-    /// A paragraph made only of images (and whitespace) renders them as block images.
-    static func standaloneImages(_ inlines: [MarkdownInline]) -> [(source: String, alt: String)]? {
-        var images: [(String, String)] = []
+    /// A paragraph made only of images (linked or not, separated by whitespace) renders them as images.
+    /// Images tagged `#gh-dark-mode-only` / `#gh-light-mode-only` show only in that appearance.
+    static func standaloneImages(_ inlines: [MarkdownInline], colorScheme: ColorScheme) -> [StandaloneImage]? {
+        var images: [StandaloneImage] = []
+        var sawImage = false
+        func add(_ inline: MarkdownInline, link: String?) -> Bool {
+            guard case .image(let source, let alt, _, let width, let height) = inline else { return false }
+            sawImage = true
+            if source.hasSuffix("#gh-dark-mode-only"), colorScheme != .dark { return true }
+            if source.hasSuffix("#gh-light-mode-only"), colorScheme == .dark { return true }
+            images.append(StandaloneImage(source: source, alt: alt, width: width, height: height, link: link))
+            return true
+        }
         for inline in inlines {
             switch inline {
-            case .image(let source, let alt, _): images.append((source, alt))
-            case .link(_, _, let content) where content.count == 1:
-                if case .image(let source, let alt, _) = content[0] { images.append((source, alt)) } else { return nil }
-            case .softBreak, .lineBreak: continue
+            case .image: _ = add(inline, link: nil)
+            case .link(let destination, _, let content):
+                // A linked image, or a linked <picture> (one image per appearance).
+                for item in content {
+                    if case .text(let t) = item, t.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+                    if !add(item, link: destination) { return nil }
+                }
+            case .softBreak, .lineBreak, .anchor: continue
             case .text(let t) where t.trimmingCharacters(in: .whitespaces).isEmpty: continue
             default: return nil
             }
         }
-        return images.isEmpty ? nil : images
+        return sawImage ? images : nil
     }
 }
 
@@ -90,13 +109,15 @@ struct HeadingView: View {
     let level: Int
     let content: [MarkdownInline]
     @Environment(\.renderContext) private var context
+    @Environment(\.blockAlignment) private var alignment
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(InlineRenderer.render(content, style: InlineStyle(textStyle: textStyle, weight: weight), searchTerm: context.searchTerm))
                 .foregroundStyle(level >= 5 ? .secondary : .primary)
+                .multilineTextAlignment(alignment.textAlignment)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
                 .accessibilityAddTraits(.isHeader)
             if level <= 2 {
                 Rectangle().fill(Color.hairline).frame(height: 1)

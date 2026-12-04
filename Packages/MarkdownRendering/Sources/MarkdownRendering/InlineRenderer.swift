@@ -71,7 +71,7 @@ enum InlineRenderer {
             case .link(let destination, _, let children):
                 var s = style; s.link = InternalLink.url(for: destination)
                 append(children, style: &s, htmlStack: &htmlStack, into: &out)
-            case .image(let source, let alt, _):
+            case .image(let source, let alt, _, _, _):
                 var s = style
                 s.link = InternalLink.url(for: source)
                 s.color = .secondary

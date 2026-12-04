@@ -166,7 +166,7 @@ struct BlockConverter {
         case .code(let language, let code):
             return .codeBlock(language: language, code: code)
         case .quote(let children):
-            var blocks = children.map { convert($0, slugger: &slugger) }
+            var blocks = convertBlocks(children, slugger: &slugger)
             var callout: Callout?
             if case .paragraph(let inlines)? = blocks.first,
                case .text(let first)? = inlines.first,
@@ -184,7 +184,7 @@ struct BlockConverter {
             return .blockQuote(blocks, callout: callout)
         case .list(let ordered, let start, let tight, let items):
             let converted = items.map { item in
-                MarkdownListItem(checkbox: item.checkbox, blocks: item.blocks.map { convert($0, slugger: &slugger) })
+                MarkdownListItem(checkbox: item.checkbox, blocks: convertBlocks(item.blocks, slugger: &slugger))
             }
             return .list(MarkdownList(ordered: ordered, start: start, tight: tight, items: converted))
         case .table(let alignments, let header, let rows):
