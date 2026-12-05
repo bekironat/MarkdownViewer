@@ -79,6 +79,20 @@ struct HostileInputTests {
         #expect(ratio < 8, "\(name): 4× input took \(ratio)× as long (\(small) → \(large))")
     }
 
+    /// Definition lists grow one term or definition at a time; each step must not copy the whole list.
+    @Test(arguments: [
+        ("many terms", "", "Term\n: definition\n"),
+        ("many definitions", "Term\n", ": definition\n"),
+        ("blank lines inside a definition", "Term\n: definition\n", "\n"),
+    ])
+    func definitionListsStayLinear(name: String, prefix: String, unit: String) {
+        func run(_ n: Int) -> Duration { Self.time(prefix + String(repeating: unit, count: n) + "    more\n").1 }
+        _ = run(2000)
+        let small = run(10000), large = run(40000)
+        let ratio = large / max(small, .milliseconds(1))
+        #expect(ratio < 8, "\(name): 4× input took \(ratio)× as long (\(small) → \(large))")
+    }
+
     @Test func unclosedContainersStillGroupWhenClosed() {
         // An unclosed <div> before a closed <details> mustn't stop the details from grouping.
         let doc = MarkdownParser.parse("<div>\n\n<details><summary>S</summary>\n\nBody\n\n</details>\n\nAfter")

@@ -355,22 +355,28 @@ struct BlockParser {
                 var items: [(term: String, definitions: [[RawBlock]])]?
                 if !paragraph.isEmpty {
                     // `Term` (one per line) right above `: definition`.
+                    // `removeLast()` hands over the only reference, so the list grows in place.
                     var existing: [(term: String, definitions: [[RawBlock]])] = []
-                    if case .definitionList(let list)? = blocks.last { existing = list; blocks.removeLast() }
-                    items = existing + paragraph.map { ($0.trimmingCharacters(in: .whitespaces), []) }
+                    if case .definitionList? = blocks.last, case .definitionList(let list) = blocks.removeLast() {
+                        existing = list
+                    }
+                    existing += paragraph.map { ($0.trimmingCharacters(in: .whitespaces), []) }
+                    items = existing
                     paragraph.removeAll()
-                } else if case .definitionList(let list)? = blocks.last {
+                } else if case .definitionList? = blocks.last, case .definitionList(let list) = blocks.removeLast() {
                     items = list  // another definition for the last term
-                    blocks.removeLast()
                 } else if i > lines.startIndex, lines[i - 1].isBlankLine,
                           case .paragraph(let text)? = blocks.last, !text.contains("\n") {
                     items = [(text, [])]  // a blank line between term and definition
                     blocks.removeLast()
                 }
-                if var items {
-                    let definition = parseDefinition(firstLine: firstLine, lines: lines, from: &i)
-                    items[items.count - 1].definitions.append(definition)
-                    blocks.append(.definitionList(items))
+                if var list = items {
+                    items = nil  // the only reference left is `list`, so appending doesn't copy
+                    // Continuation lines are indented to the definition text (`: text` → 2 spaces).
+                    let contentIndent = min(indent + trimmed.count - firstLine.count, 4)
+                    let definition = parseDefinition(firstLine: firstLine, contentIndent: contentIndent, lines: lines, from: &i)
+                    list[list.count - 1].definitions.append(definition)
+                    blocks.append(.definitionList(list))
                     continue
                 }
             }
@@ -502,25 +508,26 @@ struct BlockParser {
 
     /// One definition: its first line plus indented (or lazy) lines after it. Leaves `i` on the
     /// line after the definition.
-    private mutating func parseDefinition(firstLine: Substring, lines: ArraySlice<String>, from i: inout Int) -> [RawBlock] {
+    private mutating func parseDefinition(firstLine: Substring, contentIndent: Int, lines: ArraySlice<String>,
+                                          from i: inout Int) -> [RawBlock] {
         var body = [String(firstLine)]
         i += 1
         var previousBlank = false
         while i < lines.endIndex {
             let l = lines[i]
             if l.isBlankLine {
-                // A blank line continues the definition only if indented content follows.
+                // Blank lines continue the definition only if indented content follows them.
                 var next = i + 1
                 while next < lines.endIndex, lines[next].isBlankLine { next += 1 }
                 guard next < lines.endIndex, lines[next].leadingSpaces >= 2 else { break }
-                body.append("")
+                body.append(contentsOf: repeatElement("", count: next - i))
                 previousBlank = true
-                i += 1
+                i = next
                 continue
             }
             let indent = l.leadingSpaces
             if indent >= 2 {
-                body.append(String(l.droppingLeadingSpaces(min(indent, 4))))
+                body.append(String(l.droppingLeadingSpaces(min(indent, contentIndent))))
             } else if !previousBlank, !Self.startsBlock(l),
                       // a line followed by `: …` is the next term, not more of this definition
                       !(i + 1 < lines.endIndex && Self.definitionMarker(lines[i + 1].droppingLeadingSpaces(lines[i + 1].leadingSpaces)) != nil) {

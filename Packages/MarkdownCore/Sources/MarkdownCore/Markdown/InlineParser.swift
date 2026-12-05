@@ -342,7 +342,7 @@ struct InlineParser: Sendable {
                 }
                 var number = String(value)
                 if number.hasSuffix("px") { number.removeLast(2) }
-                let size = Double(number).flatMap { $0 > 0 && $0 <= 10_000 ? $0 : nil }
+                let size = Double(number).flatMap { $0 > 0 && $0 <= 4000 ? $0 : nil }
                 if key == "width" { width = size } else if key == "height" { height = size }
             }
             return ((width, height), close + 1)
@@ -377,7 +377,8 @@ struct InlineParser: Sendable {
             var destination = ""
             if !page.isEmpty {
                 let file = page.lowercased().hasSuffix(".md") ? String(page) : page + ".md"
-                destination = file.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["?", "#"])) ?? file
+                // `:` is escaped too, so `[[zoommtg:x]]` names a page rather than another app's link.
+                destination = file.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["?", "#", ":"])) ?? file
             }
             if let section, !section.isEmpty { destination += "#" + Slugger.baseSlug(String(section)) }
             let text = label.isEmpty ? (section.map { page.isEmpty ? String($0) : "\(page) › \($0)" } ?? String(page)) : label
@@ -472,8 +473,8 @@ struct InlineParser: Sendable {
                     } else if name == "img", let src = HTMLSupport.attribute("src", in: tagText) {
                         let attributes = HTMLTreeBuilder.attributes(in: tagText, after: "img")
                         append(.image(source: src, alt: attributes["alt"] ?? "", title: attributes["title"],
-                                      width: attributes["width"].flatMap { Double($0.replacingOccurrences(of: "px", with: "")) },
-                                      height: attributes["height"].flatMap { Double($0.replacingOccurrences(of: "px", with: "")) }))
+                                      width: HTMLConverter.dimension(attributes["width"]),
+                                      height: HTMLConverter.dimension(attributes["height"])))
                     } else {
                         append(.html(tagText))
                     }

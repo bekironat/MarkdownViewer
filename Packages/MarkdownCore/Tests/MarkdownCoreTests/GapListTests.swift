@@ -250,3 +250,28 @@ struct MoreMermaidTests {
         #expect(elapsed < .seconds(3))
     }
 }
+
+@Suite("Audit regressions")
+struct AuditRegressionTests {
+    @Test func wikiLinkWithSchemeStaysAPageName() {
+        #expect(inlines("[[zoommtg:join]]")
+                == [.link(destination: "zoommtg%3Ajoin.md", title: nil, content: [.text("zoommtg:join")])])
+    }
+
+    @Test func oversizedImageDimensionsAreDropped() {
+        #expect(inlines("![x](a.png){width=4001 height=4000}")
+                == [.image(source: "a.png", alt: "x", title: nil, width: nil, height: 4000)])
+        #expect(HTMLConverter.dimension("99999") == nil)
+        #expect(HTMLConverter.dimension("320") == 320)
+    }
+
+    @Test func definitionKeepsRelativeIndentation() {
+        let doc = MarkdownParser.parse("Term\n:   - one\n\n        - nested\n")
+        guard case .definitionList(let items)? = doc.blocks.first,
+              case .list(let outer)? = items.first?.definitions.first?.first else {
+            Issue.record("expected a list inside the definition: \(doc.blocks)"); return
+        }
+        #expect(outer.items.count == 1)
+        #expect(outer.items.first?.blocks.contains { if case .list = $0 { true } else { false } } == true)
+    }
+}

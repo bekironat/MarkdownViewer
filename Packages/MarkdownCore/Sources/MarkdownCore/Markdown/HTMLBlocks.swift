@@ -467,10 +467,11 @@ struct HTMLConverter {
     }
 
     /// `width="120"`, `width="120px"`; percentages are ignored.
-    private static func dimension(_ value: String?) -> Double? {
+    static func dimension(_ value: String?) -> Double? {
         guard let value = value?.trimmingCharacters(in: .whitespaces), !value.hasSuffix("%") else { return nil }
         let number = value.hasSuffix("px") ? String(value.dropLast(2)) : value
-        guard let d = Double(number), d > 0 else { return nil }
+        // Bounded like `{width=…}`: a document can't ask for a view thousands of screens tall.
+        guard let d = Double(number), d > 0, d <= 4000 else { return nil }
         return d
     }
 
