@@ -128,16 +128,7 @@ private struct Tokenizer {
     // MARK: Comments
 
     mutating func scanComment() -> Bool {
-        for marker in spec.lineComments where matches(marker, at: i) {
-            if marker == "#" && spec.hashCommentNeedsBoundary,
-               let prev = at(i - 1), !(prev == " " || prev == "\t" || prev == "\n" || prev == ";") {
-                continue
-            }
-            var j = i
-            while j < s.count, s[j] != "\n" { j += 1 }
-            emit(.comment, from: i, to: j)
-            return true
-        }
+        // Block first: `--[[` (Lua), `#=` (Julia) and `<#` (PowerShell) start with a line marker.
         if let (open, close) = spec.blockComment, matches(open, at: i) {
             var depth = 0
             var j = i
@@ -152,6 +143,16 @@ private struct Tokenizer {
                 j += 1
             }
             emit(.comment, from: i, to: min(j, s.count))
+            return true
+        }
+        for marker in spec.lineComments where matches(marker, at: i) {
+            if marker == "#" && spec.hashCommentNeedsBoundary,
+               let prev = at(i - 1), !(prev == " " || prev == "\t" || prev == "\n" || prev == ";") {
+                continue
+            }
+            var j = i
+            while j < s.count, s[j] != "\n" { j += 1 }
+            emit(.comment, from: i, to: j)
             return true
         }
         return false

@@ -18,6 +18,11 @@ public struct Slugger: Sendable {
         return base
     }
 
+    /// Records an ID chosen by the author, so a later generated slug won't repeat it.
+    public mutating func reserve(_ id: String) {
+        if seen[id] == nil { seen[id] = 1 }
+    }
+
     public static func baseSlug(_ text: String) -> String {
         var out = String.UnicodeScalarView()
         for scalar in text.lowercased().unicodeScalars {
@@ -105,16 +110,7 @@ enum HTMLSupport {
 }
 
 enum Entities {
-    static let named: [String: String] = [
-        "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{00A0}",
-        "copy": "©", "reg": "®", "trade": "™", "hellip": "…", "mdash": "—", "ndash": "–",
-        "larr": "←", "rarr": "→", "uarr": "↑", "darr": "↓", "harr": "↔", "times": "×", "divide": "÷",
-        "le": "≤", "ge": "≥", "ne": "≠", "plusmn": "±", "deg": "°", "middot": "·", "bull": "•",
-        "laquo": "«", "raquo": "»", "lsquo": "‘", "rsquo": "’", "ldquo": "“", "rdquo": "”",
-        "check": "✓", "infin": "∞", "sect": "§", "para": "¶", "euro": "€", "pound": "£", "yen": "¥",
-        "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "lambda": "λ", "mu": "μ", "pi": "π",
-        "sigma": "σ", "omega": "ω", "Delta": "Δ", "Sigma": "Σ", "Omega": "Ω",
-    ]
+    static var named: [String: String] { EntityTable.named }
 
     /// Decodes an entity body (without `&` and `;`), e.g. `amp`, `#39`, `#x1F600`.
     static func decode(entity body: String) -> String? {
@@ -156,9 +152,29 @@ enum Entities {
 struct BlockConverter {
     let inlineParser: InlineParser
 
+    /// A trailing `{#custom-id}` on a heading (Pandoc / kramdown / PHP Markdown Extra): the title
+    /// without it, and the ID.
+    static func customID(in text: String) -> (String, String)? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasSuffix("}"), let open = trimmed.lastIndex(of: "{") else { return nil }
+        let inner = trimmed[trimmed.index(after: open)..<trimmed.index(before: trimmed.endIndex)]
+            .trimmingCharacters(in: .whitespaces)
+        guard inner.hasPrefix("#") else { return nil }
+        let id = inner.dropFirst()
+        guard !id.isEmpty, id.count <= 200,
+              id.allSatisfy({ !$0.isWhitespace && $0 != "{" && $0 != "}" && $0 != "#" }) else { return nil }
+        let title = trimmed[..<open].trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty, !title.hasSuffix("\\") else { return nil }
+        return (title, String(id))
+    }
+
     mutating func convert(_ raw: RawBlock, slugger: inout Slugger) -> MarkdownBlock {
         switch raw {
         case .heading(let level, let text):
+            if let (title, id) = Self.customID(in: text) {
+                slugger.reserve(id)
+                return .heading(level: level, content: inlineParser.parse(title), anchor: id)
+            }
             let content = inlineParser.parse(text)
             return .heading(level: level, content: content, anchor: slugger.slug(for: content.plainText))
         case .paragraph(let text):
@@ -197,6 +213,11 @@ struct BlockConverter {
             return .thematicBreak
         case .html(let html):
             return .html(html)
+        case .definitionList(let items):
+            return .definitionList(items.map { item in
+                DefinitionItem(term: inlineParser.parse(item.term),
+                               definitions: item.definitions.map { convertBlocks($0, slugger: &slugger) })
+            })
         }
     }
 

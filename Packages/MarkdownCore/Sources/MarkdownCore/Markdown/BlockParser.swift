@@ -11,6 +11,26 @@ public enum MarkdownParser {
     /// The deepest nesting of quotes, lists, details and HTML containers a document keeps.
     public static let maxBlockNesting = 24
 
+    public struct Options: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        /// Curly quotes, en/em dashes from `--`/`---`, and `…` from `...`.
+        public static let smartPunctuation = Options(rawValue: 1)
+    }
+
+    public static func parse(_ source: String, options: Options = []) -> MarkdownDocument {
+        var document = parse(source)
+        if options.contains(.smartPunctuation) {
+            document.blocks = document.blocks.map { $0.mappingInlines(SmartPunctuation.apply) }
+            document.outline = document.outline.map { item in
+                var item = item
+                if case .heading(_, let content, _) = document.blocks[item.blockIndex] { item.title = content.plainText }
+                return item
+            }
+        }
+        return document
+    }
+
     public static func parse(_ source: String) -> MarkdownDocument {
         var lines = normalizeLines(source)
         let frontMatter = FrontMatter.extract(from: &lines)
@@ -118,6 +138,11 @@ public enum MarkdownParser {
             for name in HTMLSupport.anchorNames(in: html) where anchors[name] == nil {
                 anchors[name] = index
             }
+        case .definitionList(let items):
+            for item in items {
+                collectInlineAnchors(item.term, index: index, anchors: &anchors)
+                for b in item.definitions.joined() { collectAnchors(in: b, index: index, anchors: &anchors, outline: &outline) }
+            }
         case .table, .codeBlock, .thematicBreak, .frontMatter, .footnote:
             break
         }
@@ -146,6 +171,8 @@ indirect enum RawBlock {
     case table(alignments: [TableAlignment], header: [String], rows: [[String]])
     case thematicBreak
     case html(String)
+    /// Terms, each with zero or more definitions.
+    case definitionList([(term: String, definitions: [[RawBlock]])])
 }
 
 // MARK: - Front matter
@@ -324,6 +351,30 @@ struct BlockParser {
                 continue
             }
 
+            if let firstLine = Self.definitionMarker(trimmed) {
+                var items: [(term: String, definitions: [[RawBlock]])]?
+                if !paragraph.isEmpty {
+                    // `Term` (one per line) right above `: definition`.
+                    var existing: [(term: String, definitions: [[RawBlock]])] = []
+                    if case .definitionList(let list)? = blocks.last { existing = list; blocks.removeLast() }
+                    items = existing + paragraph.map { ($0.trimmingCharacters(in: .whitespaces), []) }
+                    paragraph.removeAll()
+                } else if case .definitionList(let list)? = blocks.last {
+                    items = list  // another definition for the last term
+                    blocks.removeLast()
+                } else if i > lines.startIndex, lines[i - 1].isBlankLine,
+                          case .paragraph(let text)? = blocks.last, !text.contains("\n") {
+                    items = [(text, [])]  // a blank line between term and definition
+                    blocks.removeLast()
+                }
+                if var items {
+                    let definition = parseDefinition(firstLine: firstLine, lines: lines, from: &i)
+                    items[items.count - 1].definitions.append(definition)
+                    blocks.append(.definitionList(items))
+                    continue
+                }
+            }
+
             if let (level, text) = Self.atxHeading(trimmed) {
                 flush(&blocks, &paragraph, &self)
                 blocks.append(.heading(level: level, text: text))
@@ -436,6 +487,51 @@ struct BlockParser {
         }
         flush(&blocks, &paragraph, &self)
         return blocks
+    }
+
+    // MARK: Definition lists
+
+    /// The text after a `: ` definition marker (PHP Markdown Extra / Pandoc).
+    static func definitionMarker(_ trimmed: Substring) -> Substring? {
+        guard trimmed.hasPrefix(":") else { return nil }
+        let rest = trimmed.dropFirst()
+        guard let first = rest.first, first == " " || first == "\t" else { return nil }
+        let body = rest.drop(while: { $0 == " " || $0 == "\t" })
+        return body.isEmpty ? nil : body
+    }
+
+    /// One definition: its first line plus indented (or lazy) lines after it. Leaves `i` on the
+    /// line after the definition.
+    private mutating func parseDefinition(firstLine: Substring, lines: ArraySlice<String>, from i: inout Int) -> [RawBlock] {
+        var body = [String(firstLine)]
+        i += 1
+        var previousBlank = false
+        while i < lines.endIndex {
+            let l = lines[i]
+            if l.isBlankLine {
+                // A blank line continues the definition only if indented content follows.
+                var next = i + 1
+                while next < lines.endIndex, lines[next].isBlankLine { next += 1 }
+                guard next < lines.endIndex, lines[next].leadingSpaces >= 2 else { break }
+                body.append("")
+                previousBlank = true
+                i += 1
+                continue
+            }
+            let indent = l.leadingSpaces
+            if indent >= 2 {
+                body.append(String(l.droppingLeadingSpaces(min(indent, 4))))
+            } else if !previousBlank, !Self.startsBlock(l),
+                      // a line followed by `: …` is the next term, not more of this definition
+                      !(i + 1 < lines.endIndex && Self.definitionMarker(lines[i + 1].droppingLeadingSpaces(lines[i + 1].leadingSpaces)) != nil) {
+                body.append(l)  // lazy continuation
+            } else {
+                break
+            }
+            previousBlank = false
+            i += 1
+        }
+        return parseNested(body[...])
     }
 
     // MARK: Lists
@@ -683,6 +779,7 @@ struct BlockParser {
             || ListMarker(t) != nil
             || footnoteDefinition(t) != nil
             || t.hasPrefix("$$")
+            || definitionMarker(t) != nil
             || (t.hasPrefix("<") && HTMLSupport.isBlockStart(t) && !t.hasPrefix("<a"))
     }
 

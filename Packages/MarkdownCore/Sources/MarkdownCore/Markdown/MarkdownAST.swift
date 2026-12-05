@@ -50,6 +50,19 @@ public enum MarkdownBlock: Sendable, Equatable {
     case container(alignment: BlockAlignment, blocks: [MarkdownBlock])
     /// `<details><summary>…</summary>…</details>`: a collapsible section.
     case details(summary: [MarkdownInline], blocks: [MarkdownBlock], isOpen: Bool)
+    /// `Term` / `: definition` lines, or HTML `<dl>`.
+    case definitionList([DefinitionItem])
+}
+
+public struct DefinitionItem: Sendable, Equatable {
+    public var term: [MarkdownInline]
+    /// Usually one; a term may have several, or none when several terms share the next one's.
+    public var definitions: [[MarkdownBlock]]
+
+    public init(term: [MarkdownInline], definitions: [[MarkdownBlock]]) {
+        self.term = term
+        self.definitions = definitions
+    }
 }
 
 public enum BlockAlignment: String, Sendable, Equatable {
@@ -151,7 +164,7 @@ extension MarkdownBlock {
         let inner = levels - 1
         func limit(_ blocks: [MarkdownBlock]) -> [MarkdownBlock] { blocks.map { $0.limitingNesting(to: inner) } }
         switch self {
-        case .blockQuote, .list, .container, .details, .footnote:
+        case .blockQuote, .list, .container, .details, .footnote, .definitionList:
             if levels <= 0 { return .paragraph([.text(plainText)]) }
         default:
             return self
@@ -166,6 +179,9 @@ extension MarkdownBlock {
         case .footnote(var note):
             note.blocks = limit(note.blocks)
             return .footnote(note)
+        case .definitionList(var items):
+            for i in items.indices { items[i].definitions = items[i].definitions.map(limit) }
+            return .definitionList(items)
         default: return self
         }
     }
@@ -194,6 +210,12 @@ extension MarkdownBlock {
             return .container(alignment: alignment, blocks: blocks.map { $0.mappingInlines(transform) })
         case .details(let summary, let blocks, let isOpen):
             return .details(summary: transform(summary), blocks: blocks.map { $0.mappingInlines(transform) }, isOpen: isOpen)
+        case .definitionList(var items):
+            for i in items.indices {
+                items[i].term = transform(items[i].term)
+                items[i].definitions = items[i].definitions.map { $0.map { $0.mappingInlines(transform) } }
+            }
+            return .definitionList(items)
         case .codeBlock, .thematicBreak, .html, .frontMatter:
             return self
         }
@@ -215,6 +237,9 @@ extension MarkdownBlock {
         case .container(_, let blocks): return blocks.map(\.plainText).joined(separator: "\n")
         case .details(let summary, let blocks, _):
             return ([summary.plainText] + blocks.map(\.plainText)).joined(separator: "\n")
+        case .definitionList(let items):
+            return items.flatMap { [$0.term.plainText] + $0.definitions.flatMap { $0.map(\.plainText) } }
+                .joined(separator: "\n")
         }
     }
 }

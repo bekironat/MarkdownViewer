@@ -6,13 +6,18 @@ A fully native Markdown reader. It uses SwiftUI and Swift only: no web views and
 
 - **Markdown**: CommonMark blocks and inlines plus GitHub extensions: tables (with alignment), task lists, strikethrough, autolinks, reference links, footnotes (`[^1]`, numbered in reading order, with links both ways), `> [!NOTE]` alerts, YAML/TOML front matter (shown as a collapsed Metadata row; its `title` is used when there's no H1), and inline HTML such as `<kbd>`, `<sub>`, `<sup>`, `<br>`, `<a id>`.
 - **Math and emoji**: LaTeX math inline (`$…$`, `` $`…`$ ``) and as display blocks (`$$` or ```` ```math ````), shown as readable formula text with real superscripts and subscripts, Greek letters, fractions, roots and matrices. GitHub emoji shortcodes such as `:rocket:` become emoji.
+- **Extensions**: definition lists (`Term` / `: definition`, and HTML `<dl>`), custom heading IDs (`## Title {#id}`), all 2,125 HTML named entities, `[[wiki links]]` to sibling Markdown files, `{width=…}` image sizes, and optional smart punctuation (curly quotes, dashes, ellipses).
 - **HTML blocks**: the HTML that READMEs use is rendered natively: centered logos and badge rows (`<p align="center">`, `<div>`, `<img width>`), `<picture>` light/dark sources, collapsible `<details>`/`<summary>` around Markdown, `<h1>`–`<h6>` (in the outline), `<table>`, `<pre>`, lists and `<a>` links. shields.io badges load as PNG; other SVG images show their alt text.
-- **Code**: syntax highlighting with Xcode-like light and dark themes. Supported languages are Swift, Rust, Kotlin, Java, C/C++/Obj-C/Metal, Python, JS/TS, Go, Bash, JSON, TOML, YAML, SQL, WAT, HTML/XML, CSS, Ruby, Dockerfile and diff. Code blocks also have a copy button, optional line wrapping and line numbers.
+- **Code**: syntax highlighting with Xcode-like light and dark themes. Supported languages are Swift, Rust, Kotlin, Java, C/C++/Obj-C/Metal, Python, JS/TS, Go, Bash, JSON, TOML, YAML, SQL, WAT, HTML/XML, CSS, Ruby, Dockerfile, diff, C#, PHP, Dart, Lua, Haskell, Scala, Elixir, R, PowerShell, Zig, Julia, Perl, Groovy, GraphQL and Protocol Buffers. Code blocks also have a copy button, optional line wrapping and line numbers.
 - **Mermaid**, drawn natively with SwiftUI `Canvas` and Swift Charts:
   - flowchart / graph (all node shapes, edge styles and labels, subgraphs, TD/LR/BT/RL)
   - sequenceDiagram (actors, notes, loop/alt/opt/par blocks, autonumber)
   - stateDiagram-v2
   - pie
+  - classDiagram and erDiagram (boxes with members or attributes, relationship labels and cardinalities)
+  - mindmap and gitGraph (drawn as trees and branch lanes)
+  - gantt (Swift Charts bars by section; done, active, critical and milestone tasks)
+  - timeline and journey
 
   Tap a diagram for a full-screen, pinch-to-zoom view. Diagram types that aren't supported show their source instead.
 - **Navigation**:

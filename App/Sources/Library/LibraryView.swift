@@ -250,6 +250,13 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                Section {
+                    Toggle("Smart Punctuation", isOn: $settings.smartPunctuation)
+                } header: {
+                    Text("Text")
+                } footer: {
+                    Text("Shows straight quotes as curly ones, -- and --- as dashes and ... as an ellipsis. GitHub shows them as typed.")
+                }
                 Section("Code Blocks") {
                     Toggle("Wrap Long Lines", isOn: $settings.wrapCode)
                     Toggle("Line Numbers", isOn: $settings.showLineNumbers)

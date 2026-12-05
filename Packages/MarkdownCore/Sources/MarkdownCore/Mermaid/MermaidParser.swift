@@ -19,8 +19,42 @@ public enum MermaidParser {
             return .sequence(SequenceParser.parse(lines: body))
         case "pie":
             return .pie(PieParser.parse(header: header, lines: body))
+        case "classdiagram", "classdiagram-v2":
+            return .flowchart(ClassDiagramParser.parse(lines: body))
+        case "erdiagram":
+            return .flowchart(ERDiagramParser.parse(lines: body))
+        case "mindmap":
+            return .flowchart(MindmapParser.parse(lines: body))
+        case "gitgraph", "gitgraph:":
+            return .flowchart(GitGraphParser.parse(header: header, lines: body))
+        case "gantt":
+            return .gantt(GanttParser.parse(lines: body))
+        case "timeline":
+            return .timeline(TimelineParser.parse(lines: body))
+        case "journey":
+            return .journey(JourneyParser.parse(lines: body))
         default:
             return .unsupported(kind: keyword.isEmpty ? header : keyword)
+        }
+    }
+
+    /// What to call a diagram, from its first keyword: "Class diagram", "Flowchart", ….
+    public static func kindName(of source: String) -> String {
+        let lines = stripFrontMatterAndDirectives(source.components(separatedBy: "\n"))
+        let header = lines.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+        let keyword = header.trimmingCharacters(in: .whitespaces).split(separator: " ").first?.lowercased() ?? ""
+        switch keyword {
+        case "statediagram", "statediagram-v2": return "State diagram"
+        case "classdiagram", "classdiagram-v2": return "Class diagram"
+        case "erdiagram": return "Entity relationship diagram"
+        case "mindmap": return "Mind map"
+        case "gitgraph", "gitgraph:": return "Git graph"
+        case "gantt": return "Gantt chart"
+        case "timeline": return "Timeline"
+        case "journey": return "User journey"
+        case "sequencediagram": return "Sequence diagram"
+        case "pie": return "Pie chart"
+        default: return "Flowchart"
         }
     }
 

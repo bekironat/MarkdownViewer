@@ -6,6 +6,9 @@ enum DiagramLayout {
     case flowchart(FlowchartLayout, name: String)
     case sequence(SequenceLayout)
     case pie(PieDiagram)
+    case gantt(GanttDiagram)
+    case timeline(TimelineDiagram)
+    case journey(JourneyDiagram)
     case unsupported(String)
 
     var size: CGSize? {
@@ -21,6 +24,9 @@ enum DiagramLayout {
         case .flowchart(_, let name): name
         case .sequence: "Sequence diagram"
         case .pie: "Pie chart"
+        case .gantt: "Gantt chart"
+        case .timeline: "Timeline"
+        case .journey: "User journey"
         case .unsupported(let kind): kind
         }
     }
@@ -36,10 +42,12 @@ final class DiagramCache {
         let layout: DiagramLayout
         switch MermaidParser.parse(source) {
         case .flowchart(let f):
-            let isState = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("statediagram")
-            layout = .flowchart(FlowchartLayout.make(f), name: isState ? "State diagram" : "Flowchart")
+            layout = .flowchart(FlowchartLayout.make(f), name: MermaidParser.kindName(of: source))
         case .sequence(let s): layout = .sequence(SequenceLayout.make(s))
         case .pie(let p): layout = .pie(p)
+        case .gantt(let g): layout = .gantt(g)
+        case .timeline(let t): layout = .timeline(t)
+        case .journey(let j): layout = .journey(j)
         case .unsupported(let kind): layout = .unsupported(kind)
         }
         if storage.count >= 200 { storage.removeAll() }   // bounded: documents can hold many diagrams
@@ -122,6 +130,12 @@ struct MermaidBlockView: View {
                 .onTapGesture { fullScreen = true }
         case .pie(let pie):
             PieDiagramView(pie: pie).padding(12)
+        case .gantt(let gantt):
+            GanttDiagramView(gantt: gantt).padding(12)
+        case .timeline(let timeline):
+            TimelineDiagramView(timeline: timeline).padding(12)
+        case .journey(let journey):
+            JourneyDiagramView(journey: journey).padding(12)
         case .unsupported(let kind):
             VStack(alignment: .leading, spacing: 8) {
                 Label("“\(kind)” diagrams aren't drawn natively yet. Showing the source instead.", systemImage: "info.circle")

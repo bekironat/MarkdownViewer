@@ -17,23 +17,19 @@ final class DocumentModel {
     /// Lower-cased searchable text per top-level block.
     private var searchTexts: [String] = []
 
-    func load(_ url: URL, reload: Bool = false) async {
+    /// The source last loaded, so a parse option can change without fetching it again.
+    private var source: String?
+    private var options: MarkdownParser.Options = []
+
+    func load(_ url: URL, reload: Bool = false, options: MarkdownParser.Options = []) async {
+        self.options = options
         if document.blocks.isEmpty { title = url.deletingPathExtension().lastPathComponent }
         do {
             let text = RemoteMarkdown.isRemote(url)
                 ? try await RemoteLoader.text(at: url, reload: reload)
                 : try await Task.detached(priority: .userInitiated) { try LibraryStore.readText(at: url) }.value
-            let parse = Task.detached(priority: .userInitiated) { () -> (MarkdownDocument, [String]) in
-                let doc = MarkdownParser.parse(text)
-                return (doc, doc.blocks.map { SearchText.fold($0.plainText) })
-            }
-            // Leaving the reader cancels this task; pass that on so a long parse stops too.
-            let result = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
-            try Task.checkCancellation()
-            document = result.0
-            searchTexts = result.1
-            if let docTitle = document.title, !docTitle.isEmpty { title = docTitle }
-            state = .loaded
+            source = text
+            try await parse(text, options: options)
         } catch is CancellationError {
             return
         } catch {
@@ -41,6 +37,27 @@ final class DocumentModel {
             if case .loaded = state, reload { return }
             state = .failed(error.localizedDescription)
         }
+    }
+
+    /// Parses the loaded source again with new options.
+    func reparse(options: MarkdownParser.Options) async {
+        guard let source, options != self.options else { return }
+        self.options = options
+        try? await parse(source, options: options)
+    }
+
+    private func parse(_ text: String, options: MarkdownParser.Options) async throws {
+        let parse = Task.detached(priority: .userInitiated) { () -> (MarkdownDocument, [String]) in
+            let doc = MarkdownParser.parse(text, options: options)
+            return (doc, doc.blocks.map { SearchText.fold($0.plainText) })
+        }
+        // Leaving the reader cancels this task; pass that on so a long parse stops too.
+        let result = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
+        try Task.checkCancellation()
+        document = result.0
+        searchTexts = result.1
+        if let docTitle = document.title, !docTitle.isEmpty { title = docTitle }
+        state = .loaded
     }
 
     /// Indexes of blocks containing `query`, in document order.

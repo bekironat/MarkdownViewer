@@ -15,10 +15,15 @@ A quick tour of everything **Markdown Viewer** renders natively — no web views
   - [Sequence diagram](#sequence-diagram)
   - [State diagram](#state-diagram)
   - [Pie chart](#pie-chart)
+  - [Class and ER diagrams](#class-and-er-diagrams)
+  - [Gantt chart](#gantt-chart)
+  - [Mind map, timeline, journey and git graph](#mind-map-timeline-journey-and-git-graph)
 - [Lists, quotes and callouts](#lists-quotes-and-callouts)
 - [Links to the web](#links-to-the-web)
 - [HTML in Markdown](#html-in-markdown)
 - [Math and emoji](#math-and-emoji)
+- [Definitions and entities](#definitions)
+- [Wiki links, image sizes and more](#wiki-links-image-sizes-and-more)
 - [Footnotes](#footnotes)
 
 ---
@@ -162,6 +167,91 @@ pie title Code blocks in the sample cheatsheets
     "Other" : 64
 ```
 
+### Class and ER Diagrams
+
+```mermaid
+classDiagram
+    direction LR
+    class Document {
+        <<protocol>>
+        +String title
+        +render() View
+    }
+    class MarkdownFile {
+        +URL url
+        +reload()
+    }
+    Document <|.. MarkdownFile
+    MarkdownFile "1" *-- "many" Block : contains
+```
+
+```mermaid
+erDiagram
+    LIBRARY ||--o{ DOCUMENT : lists
+    DOCUMENT ||--|{ HEADING : has
+    DOCUMENT {
+        string url PK
+        date opened
+    }
+```
+
+### Gantt Chart
+
+```mermaid
+gantt
+    title Release plan
+    dateFormat YYYY-MM-DD
+    section Build
+    Parser        :done, p, 2026-01-05, 10d
+    Renderer      :active, r, after p, 2w
+    section Ship
+    Beta          :crit, b, after r, 7d
+    Launch        :milestone, after b, 0d
+```
+
+### Mind Map, Timeline, Journey and Git Graph
+
+```mermaid
+mindmap
+  root((Markdown Viewer))
+    Reading
+      Outline
+      Search
+    Rendering
+      Code
+      Diagrams
+      Math
+```
+
+```mermaid
+timeline
+    title Markdown
+    2004 : Markdown by John Gruber
+    2014 : CommonMark
+    2017 : GitHub Flavored Markdown spec
+```
+
+```mermaid
+journey
+    title Opening a README
+    section Find it
+      Paste the URL: 4: Reader
+      Wait for download: 3: Reader
+    section Read it
+      Jump with the outline: 5: Reader
+```
+
+```mermaid
+gitGraph
+    commit id: "init"
+    branch feature
+    commit id: "math"
+    commit id: "emoji"
+    checkout main
+    commit id: "fix"
+    merge feature tag: "v1.1"
+```
+
 ## Lists, Quotes and Callouts
 
 1. Ordered lists
@@ -183,10 +273,10 @@ pie title Code blocks in the sample cheatsheets
 > Unsupported Mermaid diagram types fall back to showing their source.
 
 ```mermaid
-gantt
+quadrantChart
     title Not drawn natively yet
-    section Example
-    Task :a1, 2026-01-01, 3d
+    x-axis Low --> High
+    Idea A: [0.3, 0.6]
 ```
 
 ## Links to the Web
@@ -255,6 +345,36 @@ $$
 ```
 
 GitHub emoji shortcodes become emoji :sparkles: :rocket: :+1:. Long-press a formula to copy its LaTeX.
+
+## Definitions and Entities {#definitions}
+
+A heading can set its own link target with `{#id}`, like this one. Definition lists put each term on its own line and each definition after a colon:
+
+Term
+: Its definition, which can run on and hold *inline* markup.
+: A second definition of the same term.
+
+Markdown Viewer
+: Reads Markdown natively.
+
+    An indented paragraph continues the definition.
+
+All HTML named entities decode: &hearts; &frac34; &check; &rArr; &Sigma; &CounterClockwiseContourIntegral;
+
+## Wiki Links, Image Sizes and More
+
+- Wiki links: [[#Tables]] jumps within this file, and `[[Other Page]]` opens *Other Page.md* next to it. `[[Page|label]]` sets the text.
+- Image sizes: `{width=…}` and `{height=…}` after an image set its size. This one is 40 points wide:
+
+  ![Swift](https://github.com/swiftlang.png?size=80){width=40}
+
+- Smart punctuation (Settings ▸ Text) turns "straight quotes", -- and ... into curly quotes, dashes and ellipses.
+- Code in C#, PHP, Dart, Lua, Haskell, Scala, Elixir, R, PowerShell, Zig, Julia, Perl, Groovy, GraphQL and Protocol Buffers is highlighted too:
+
+```csharp
+public record Point(int X, int Y);   // C# record
+var origin = new Point(0, 0);
+```
 
 [^native]: Diagrams, tables and code are drawn with SwiftUI. Only links to web pages, PDFs and media use WebKit.
 [^order]: Definitions can sit anywhere in the file, in any order. Ones nothing refers to are left out, as on GitHub.

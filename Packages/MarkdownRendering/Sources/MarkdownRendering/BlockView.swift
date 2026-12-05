@@ -58,6 +58,8 @@ public struct BlockView: View {
                 .environment(\.blockAlignment, containerAlignment == .leading ? alignment : containerAlignment)
         case .details(let summary, let blocks, let isOpen):
             DetailsView(summary: summary, blocks: blocks, isOpen: isOpen, depth: depth)
+        case .definitionList(let items):
+            DefinitionListView(items: items, depth: depth)
         }
     }
 
@@ -359,5 +361,30 @@ struct HTMLBlockView: View {
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Terms in bold, each definition indented below its term.
+struct DefinitionListView: View {
+    let items: [DefinitionItem]
+    var depth = 0
+    @Environment(\.renderContext) private var context
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                if !item.term.isEmpty {
+                    Text(InlineRenderer.render(item.term, style: InlineStyle(weight: .semibold),
+                                               searchTerm: context.searchTerm))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, index > 0 && !items[index - 1].definitions.isEmpty ? 6 : 0)
+                }
+                ForEach(Array(item.definitions.enumerated()), id: \.offset) { _, definition in
+                    BlockStack(blocks: definition, depth: depth + 1, spacing: 8)
+                        .padding(.leading, 24)
+                }
+            }
+        }
     }
 }

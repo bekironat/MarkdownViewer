@@ -300,18 +300,18 @@ struct HTMLConverter {
             let start = Int(attributes["start"] ?? "") ?? 1
             result = [.list(MarkdownList(ordered: name == "ol", start: start, tight: true, items: items))]
         case "dl":
-            result = []
+            var items: [DefinitionItem] = []
             for child in children {
                 guard case .element(let childName, _, let childChildren) = child else { continue }
-                let content = blocks(from: childChildren, slugger: &slugger)
-                if childName == "dt", case .paragraph(let inlines)? = content.first, content.count == 1 {
-                    result.append(.paragraph([.strong(inlines)]))
+                if childName == "dt" {
+                    items.append(DefinitionItem(term: tidy(inlines(from: childChildren)), definitions: []))
                 } else if childName == "dd" {
-                    result.append(.blockQuote(content, callout: nil))
-                } else {
-                    result += content
+                    if items.isEmpty { items.append(DefinitionItem(term: [], definitions: [])) }
+                    items[items.count - 1].definitions.append(blocks(from: childChildren, slugger: &slugger))
                 }
             }
+            guard !items.isEmpty else { return [] }
+            result = [.definitionList(items)]
         case "pre":
             var code = Entities.decode(rawText(children))
             if code.hasPrefix("\n") { code.removeFirst() }

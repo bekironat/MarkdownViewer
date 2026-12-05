@@ -64,6 +64,21 @@ struct LanguageSpec: Sendable {
         case "diff", "patch": return LanguageSpec(name: "Diff", lineBased: .diff)
         case "dockerfile", "docker": return dockerfile
         case "makefile", "make", "cmake": var b = bash; b.name = "Makefile"; return b
+        case "csharp", "c#", "cs": return csharp
+        case "php": return php
+        case "dart": return dart
+        case "lua": return lua
+        case "haskell", "hs": return haskell
+        case "scala", "sc": return scala
+        case "elixir", "ex", "exs": return elixir
+        case "r": return r
+        case "powershell", "ps1", "pwsh", "ps": return powershell
+        case "zig": return zig
+        case "julia", "jl": return julia
+        case "perl", "pl": return perl
+        case "groovy", "gradle": return groovy
+        case "graphql", "gql": return graphql
+        case "protobuf", "proto": return protobuf
         case "text", "txt", "plaintext", "plain", "none", "output", "log", "ascii", "mermaid", "markdown", "md":
             return nil
         default: return generic
@@ -308,5 +323,180 @@ struct LanguageSpec: Sendable {
         keywords: ["FROM", "RUN", "CMD", "COPY", "ADD", "WORKDIR", "ENV", "ARG", "EXPOSE", "ENTRYPOINT", "USER",
                    "VOLUME", "LABEL", "AS", "HEALTHCHECK", "SHELL"],
         lineComments: ["#"], stringQuotes: ["\"", "'"], dollarVariables: true, hashCommentNeedsBoundary: true
+    )
+
+    // MARK: More languages
+
+    static let csharp = LanguageSpec(
+        name: "C#",
+        keywords: [
+            "abstract", "as", "async", "await", "base", "break", "case", "catch", "checked", "class", "const", "continue",
+            "default", "delegate", "do", "else", "enum", "event", "explicit", "extern", "finally", "fixed", "for",
+            "foreach", "get", "goto", "if", "implicit", "in", "init", "interface", "internal", "is", "lock", "namespace",
+            "new", "operator", "out", "override", "params", "partial", "private", "protected", "public", "readonly",
+            "record", "ref", "required", "return", "sealed", "set", "sizeof", "stackalloc", "static", "struct", "switch",
+            "this", "throw", "try", "typeof", "unchecked", "unsafe", "using", "var", "virtual", "void", "volatile",
+            "when", "where", "while", "yield",
+        ],
+        types: ["int", "long", "short", "byte", "uint", "ulong", "double", "float", "decimal", "bool", "char", "string",
+                "object", "dynamic", "nint", "Task", "List", "Dictionary"],
+        literals: ["true", "false", "null"],
+        lineComments: ["//"], blockComment: ("/*", "*/"), charLiterals: true, cPreprocessor: true, capitalizedTypes: true,
+        genericCalls: true
+    )
+
+    static let php = LanguageSpec(
+        name: "PHP",
+        keywords: [
+            "abstract", "and", "array", "as", "break", "case", "catch", "class", "clone", "const", "continue", "declare",
+            "default", "do", "echo", "else", "elseif", "enum", "extends", "final", "finally", "fn", "for", "foreach",
+            "function", "global", "if", "implements", "include", "include_once", "instanceof", "interface", "match",
+            "namespace", "new", "or", "print", "private", "protected", "public", "readonly", "require", "require_once",
+            "return", "static", "switch", "throw", "trait", "try", "use", "while", "yield",
+        ],
+        types: ["int", "float", "string", "bool", "void", "mixed", "never", "iterable", "callable", "self"],
+        literals: ["true", "false", "null", "TRUE", "FALSE", "NULL"],
+        lineComments: ["//", "#"], blockComment: ("/*", "*/"), stringQuotes: ["\"", "'"], dollarVariables: true,
+        capitalizedTypes: true, hashCommentNeedsBoundary: true
+    )
+
+    static let dart = LanguageSpec(
+        name: "Dart",
+        keywords: [
+            "abstract", "as", "assert", "async", "await", "base", "break", "case", "catch", "class", "const", "continue",
+            "covariant", "default", "deferred", "do", "dynamic", "else", "enum", "export", "extends", "extension",
+            "external", "factory", "final", "finally", "for", "get", "if", "implements", "import", "in", "interface",
+            "is", "late", "library", "mixin", "new", "on", "operator", "part", "required", "rethrow", "return", "sealed",
+            "set", "show", "static", "super", "switch", "sync", "this", "throw", "try", "typedef", "var", "void", "when",
+            "while", "with", "yield",
+        ],
+        types: ["int", "double", "num", "bool", "String", "List", "Map", "Set", "Future", "Stream", "Object", "Never"],
+        literals: ["true", "false", "null"],
+        lineComments: ["//"], blockComment: ("/*", "*/"), stringQuotes: ["\"", "'"], tripleQuotes: true,
+        attributePrefix: "@", dollarVariables: true, capitalizedTypes: true, genericCalls: true
+    )
+
+    static let lua = LanguageSpec(
+        name: "Lua",
+        keywords: ["and", "break", "do", "else", "elseif", "end", "for", "function", "goto", "if", "in", "local", "not",
+                   "or", "repeat", "return", "then", "until", "while", "self", "require"],
+        literals: ["true", "false", "nil"],
+        lineComments: ["--"], blockComment: ("--[[", "]]"), stringQuotes: ["\"", "'"]
+    )
+
+    static let haskell = LanguageSpec(
+        name: "Haskell",
+        keywords: ["case", "class", "data", "default", "deriving", "do", "else", "family", "forall", "foreign", "if",
+                   "import", "in", "infix", "infixl", "infixr", "instance", "let", "module", "newtype", "of",
+                   "qualified", "then", "type", "where", "as", "hiding"],
+        types: ["Int", "Integer", "Double", "Float", "Bool", "Char", "String", "Maybe", "Either", "IO"],
+        literals: ["True", "False", "Nothing", "Just", "Left", "Right"],
+        lineComments: ["--"], blockComment: ("{-", "-}"), nestedComments: true, charLiterals: true,
+        capitalizedTypes: true
+    )
+
+    static let scala = LanguageSpec(
+        name: "Scala",
+        keywords: [
+            "abstract", "case", "catch", "class", "def", "do", "else", "enum", "export", "extends", "extension", "final",
+            "finally", "for", "forSome", "given", "if", "implicit", "import", "lazy", "match", "new", "object",
+            "override", "package", "private", "protected", "return", "sealed", "super", "then", "this", "throw",
+            "trait", "try", "type", "using", "val", "var", "while", "with", "yield",
+        ],
+        types: ["Int", "Long", "Double", "Float", "Boolean", "Char", "String", "Unit", "Any", "Nothing", "Option",
+                "List", "Map", "Seq"],
+        literals: ["true", "false", "null", "None", "Some"],
+        lineComments: ["//"], blockComment: ("/*", "*/"), nestedComments: true, tripleQuotes: true,
+        charLiterals: true, attributePrefix: "@", capitalizedTypes: true
+    )
+
+    static let elixir = LanguageSpec(
+        name: "Elixir",
+        keywords: ["after", "alias", "and", "case", "catch", "cond", "def", "defp", "defmodule", "defstruct",
+                   "defmacro", "defprotocol", "defimpl", "do", "else", "end", "fn", "for", "if", "import", "in", "not",
+                   "or", "quote", "raise", "receive", "require", "rescue", "try", "unless", "unquote", "use", "when",
+                   "with"],
+        literals: ["true", "false", "nil"],
+        lineComments: ["#"], stringQuotes: ["\"", "'"], tripleQuotes: true, attributePrefix: "@",
+        capitalizedTypes: true, hashCommentNeedsBoundary: true
+    )
+
+    static let r = LanguageSpec(
+        name: "R",
+        keywords: ["if", "else", "repeat", "while", "function", "for", "in", "next", "break", "library", "return",
+                   "require", "source"],
+        literals: ["TRUE", "FALSE", "NULL", "NA", "Inf", "NaN", "T", "F"],
+        lineComments: ["#"], stringQuotes: ["\"", "'"]
+    )
+
+    static let powershell = LanguageSpec(
+        name: "PowerShell",
+        keywords: ["begin", "break", "catch", "class", "continue", "data", "do", "dynamicparam", "else", "elseif",
+                   "end", "enum", "exit", "filter", "finally", "for", "foreach", "function", "if", "in", "param",
+                   "process", "return", "switch", "throw", "trap", "try", "until", "using", "while"],
+        literals: ["$true", "$false", "$null"],
+        lineComments: ["#"], blockComment: ("<#", "#>"), stringQuotes: ["\"", "'"], backslashEscapes: false,
+        dollarVariables: true, caseInsensitive: true, dashInIdentifiers: true, hashCommentNeedsBoundary: true
+    )
+
+    static let zig = LanguageSpec(
+        name: "Zig",
+        keywords: ["align", "allowzero", "and", "anytype", "asm", "async", "await", "break", "catch", "comptime",
+                   "const", "continue", "defer", "else", "enum", "errdefer", "error", "export", "extern", "fn", "for",
+                   "if", "inline", "noalias", "or", "orelse", "packed", "pub", "resume", "return", "struct", "suspend",
+                   "switch", "test", "threadlocal", "try", "union", "unreachable", "usingnamespace", "var", "volatile",
+                   "while"],
+        types: ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "f32", "f64", "bool", "void",
+                "anyerror", "type", "noreturn"],
+        literals: ["true", "false", "null", "undefined"],
+        lineComments: ["//"], charLiterals: true, attributePrefix: "@", capitalizedTypes: true
+    )
+
+    static let julia = LanguageSpec(
+        name: "Julia",
+        keywords: ["abstract", "baremodule", "begin", "break", "catch", "const", "continue", "do", "else", "elseif",
+                   "end", "export", "finally", "for", "function", "global", "if", "import", "let", "local", "macro",
+                   "module", "mutable", "primitive", "quote", "return", "struct", "try", "type", "using", "where",
+                   "while"],
+        types: ["Int", "Int64", "Float64", "Bool", "String", "Char", "Vector", "Matrix", "Array", "Dict", "Any"],
+        literals: ["true", "false", "nothing", "missing"],
+        lineComments: ["#"], blockComment: ("#=", "=#"), nestedComments: true, tripleQuotes: true,
+        charLiterals: true, attributePrefix: "@", capitalizedTypes: true
+    )
+
+    static let perl = LanguageSpec(
+        name: "Perl",
+        keywords: ["my", "our", "local", "sub", "if", "elsif", "else", "unless", "while", "until", "for", "foreach",
+                   "last", "next", "redo", "return", "use", "no", "package", "require", "do", "eval", "and", "or",
+                   "not", "print", "say"],
+        lineComments: ["#"], stringQuotes: ["\"", "'"], dollarVariables: true, hashCommentNeedsBoundary: true
+    )
+
+    static let groovy = LanguageSpec(
+        name: "Groovy",
+        keywords: java.keywords.union(["def", "in", "as", "trait"]),
+        types: java.types,
+        literals: ["true", "false", "null"],
+        lineComments: ["//"], blockComment: ("/*", "*/"), stringQuotes: ["\"", "'"], tripleQuotes: true,
+        attributePrefix: "@", dollarVariables: true, capitalizedTypes: true
+    )
+
+    static let graphql = LanguageSpec(
+        name: "GraphQL",
+        keywords: ["query", "mutation", "subscription", "fragment", "on", "type", "interface", "union", "enum",
+                   "input", "scalar", "schema", "extend", "implements", "directive", "repeatable"],
+        types: ["Int", "Float", "String", "Boolean", "ID"],
+        literals: ["true", "false", "null"],
+        lineComments: ["#"], tripleQuotes: true, attributePrefix: "@", dollarVariables: true, capitalizedTypes: true
+    )
+
+    static let protobuf = LanguageSpec(
+        name: "Protocol Buffers",
+        keywords: ["syntax", "package", "import", "option", "message", "enum", "service", "rpc", "returns", "stream",
+                   "oneof", "map", "repeated", "optional", "required", "reserved", "extend", "public", "weak", "edition"],
+        types: ["double", "float", "int32", "int64", "uint32", "uint64", "sint32", "sint64", "fixed32", "fixed64",
+                "sfixed32", "sfixed64", "bool", "string", "bytes"],
+        literals: ["true", "false"],
+        lineComments: ["//"], blockComment: ("/*", "*/"), stringQuotes: ["\"", "'"], capitalizedTypes: true
     )
 }

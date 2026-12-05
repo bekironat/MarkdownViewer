@@ -60,6 +60,7 @@ struct ReaderView: View {
             }
             .overlay(alignment: .bottomLeading) { backButton }
             .task(id: ref) { await load() }
+            .onChange(of: settings.smartPunctuation) { Task { await model.reparse(options: settings.parseOptions) } }
             .onDisappear { savePosition() }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { savePosition() }
@@ -168,7 +169,7 @@ struct ReaderView: View {
                 Divider()
                 Button { jump(to: 0, recordHistory: true) } label: { Label("Go to Top", systemImage: "arrow.up.to.line") }
                 if RemoteMarkdown.isRemote(ref.url) {
-                    Button { Task { await model.load(ref.url, reload: true) } } label: {
+                    Button { Task { await model.load(ref.url, reload: true, options: settings.parseOptions) } } label: {
                         Label("Reload", systemImage: "arrow.clockwise")
                     }
                     Button { systemOpenURL(RemoteMarkdown.browserURL(for: ref.url)) } label: {
@@ -216,7 +217,7 @@ struct ReaderView: View {
     // MARK: Actions
 
     private func load() async {
-        await model.load(ref.url)
+        await model.load(ref.url, options: settings.parseOptions)
         guard case .loaded = model.state else { return }
         if RemoteMarkdown.isRemote(ref.url) { library.noteOpenedRemote(ref.url, title: model.title) }
         if let fragment = ref.fragment, let index = model.blockIndex(forAnchor: fragment) {

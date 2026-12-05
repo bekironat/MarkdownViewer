@@ -104,7 +104,9 @@ struct InlineParser: Sendable {
                         pendingText.append(c); pos += 1
                     }
                 case "[":
-                    if let (label, end) = footnoteReference(at: pos) {
+                    if char(at: pos + 1) == "[", handleWikiLink() {
+                        continue
+                    } else if let (label, end) = footnoteReference(at: pos) {
                         append(.footnoteReference(label: label, number: 0))
                         pos = end
                     } else {
@@ -302,7 +304,12 @@ struct InlineParser: Sendable {
             nodes.removeSubrange(openerIndex...)
             inactiveBelow = min(inactiveBelow, openerIndex)
             if isImage {
-                nodes.append(.inline(.image(source: dest, alt: content.plainText, title: title)))
+                var width: Double?, height: Double?
+                if char(at: end) == "{", let (attributes, after) = imageAttributes(from: end) {
+                    width = attributes.width; height = attributes.height; end = after
+                }
+                nodes.append(.inline(.image(source: dest, alt: content.plainText, title: title,
+                                            width: width, height: height)))
             } else {
                 // Links can't nest: an autolinked URL in the link text is just text.
                 let flattened = content.flatMap { inline -> [MarkdownInline] in
@@ -314,6 +321,69 @@ struct InlineParser: Sendable {
                 inactiveBelow = nodes.count
             }
             pos = end
+        }
+
+        /// `{width=300 height=200}` after an image (Pandoc / kramdown attribute syntax). Classes,
+        /// IDs and other keys are accepted and ignored; percentages aren't sizes. Returns nil, and
+        /// the braces stay text, unless every part looks like an attribute.
+        func imageAttributes(from open: Int) -> ((width: Double?, height: Double?), Int)? {
+            guard let close = chars[(open + 1)...].prefix(200).firstIndex(of: "}") else { return nil }
+            let body = String(chars[(open + 1)..<close])
+            let parts = body.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard !parts.isEmpty else { return nil }
+            var width: Double?, height: Double?
+            for part in parts {
+                if part.hasPrefix(".") || part.hasPrefix("#") { continue }
+                guard let eq = part.firstIndex(of: "="), eq != part.startIndex else { return nil }
+                let key = part[..<eq].lowercased()
+                var value = part[part.index(after: eq)...]
+                if value.count >= 2, let q = value.first, q == "\"" || q == "'", value.last == q {
+                    value = value.dropFirst().dropLast()
+                }
+                var number = String(value)
+                if number.hasSuffix("px") { number.removeLast(2) }
+                let size = Double(number).flatMap { $0 > 0 && $0 <= 10_000 ? $0 : nil }
+                if key == "width" { width = size } else if key == "height" { height = size }
+            }
+            return ((width, height), close + 1)
+        }
+
+        /// `[[Page]]`, `[[Page|label]]`, `[[Page#Section]]` or `[[#Section]]`: a link to `Page.md`
+        /// next to the document (wiki and Obsidian style).
+        mutating func handleWikiLink() -> Bool {
+            let start = pos + 2
+            var i = start
+            while i < chars.count, i - start < 300 {
+                let c = chars[i]
+                if c == "]" { break }
+                if c == "[" || c == "\n" { return false }
+                i += 1
+            }
+            guard i + 1 < chars.count, chars[i] == "]", chars[i + 1] == "]", i > start else { return false }
+            let body = String(chars[start..<i])
+            let parts = body.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+            let target = parts[0].trimmingCharacters(in: .whitespaces)
+            let label = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+            let page: Substring
+            let section: Substring?
+            if let hash = target.firstIndex(of: "#") {
+                page = target[..<hash]
+                section = target[target.index(after: hash)...]
+            } else {
+                page = target[...]
+                section = nil
+            }
+            guard !page.isEmpty || !(section ?? "").isEmpty else { return false }
+            var destination = ""
+            if !page.isEmpty {
+                let file = page.lowercased().hasSuffix(".md") ? String(page) : page + ".md"
+                destination = file.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["?", "#"])) ?? file
+            }
+            if let section, !section.isEmpty { destination += "#" + Slugger.baseSlug(String(section)) }
+            let text = label.isEmpty ? (section.map { page.isEmpty ? String($0) : "\(page) › \($0)" } ?? String(page)) : label
+            append(.link(destination: destination, title: nil, content: [.text(text)]))
+            pos = i + 2
+            return true
         }
 
         func parseInlineLink(from start: Int) -> (destination: String, title: String?, end: Int)? {

@@ -1,3 +1,4 @@
+import MarkdownCore
 import SwiftUI
 
 @MainActor
@@ -25,6 +26,7 @@ final class AppSettings {
     var wrapCode: Bool { didSet { defaults.set(wrapCode, forKey: "wrapCode") } }
     var showLineNumbers: Bool { didSet { defaults.set(showLineNumbers, forKey: "showLineNumbers") } }
     var outlineDepth: Int { didSet { defaults.set(outlineDepth, forKey: "outlineDepth") } }
+    var smartPunctuation: Bool { didSet { defaults.set(smartPunctuation, forKey: "smartPunctuation") } }
 
     init() {
         appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
@@ -32,6 +34,11 @@ final class AppSettings {
         wrapCode = defaults.bool(forKey: "wrapCode")
         showLineNumbers = defaults.object(forKey: "showLineNumbers") as? Bool ?? false
         outlineDepth = defaults.object(forKey: "outlineDepth") as? Int ?? 3
+        smartPunctuation = defaults.bool(forKey: "smartPunctuation")
+    }
+
+    var parseOptions: MarkdownParser.Options {
+        smartPunctuation ? [.smartPunctuation] : []
     }
 
     var dynamicTypeSize: DynamicTypeSize {

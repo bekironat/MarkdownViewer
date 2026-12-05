@@ -5,7 +5,70 @@ public enum MermaidDiagram: Sendable {
     case flowchart(FlowchartDiagram)
     case sequence(SequenceDiagram)
     case pie(PieDiagram)
+    case gantt(GanttDiagram)
+    case timeline(TimelineDiagram)
+    case journey(JourneyDiagram)
     case unsupported(kind: String)
+}
+
+// MARK: Gantt
+
+public struct GanttTask: Sendable, Equatable {
+    public var name: String
+    public var start: Date
+    public var end: Date
+    public var isDone = false
+    public var isActive = false
+    public var isCritical = false
+    public var isMilestone = false
+}
+
+public struct GanttSection: Sendable, Equatable {
+    public var name: String
+    public var tasks: [GanttTask]
+}
+
+public struct GanttDiagram: Sendable, Equatable {
+    public var title: String?
+    public var sections: [GanttSection]
+    /// Whether task times have a time of day, so the axis should show hours.
+    public var showsTime: Bool
+}
+
+// MARK: Timeline
+
+public struct TimelinePeriod: Sendable, Equatable {
+    public var label: String
+    public var events: [String]
+}
+
+public struct TimelineSection: Sendable, Equatable {
+    public var name: String?
+    public var periods: [TimelinePeriod]
+}
+
+public struct TimelineDiagram: Sendable, Equatable {
+    public var title: String?
+    public var sections: [TimelineSection]
+}
+
+// MARK: User journey
+
+public struct JourneyTask: Sendable, Equatable {
+    public var name: String
+    /// 1 (bad) to 5 (good).
+    public var score: Int
+    public var actors: [String]
+}
+
+public struct JourneySection: Sendable, Equatable {
+    public var name: String
+    public var tasks: [JourneyTask]
+}
+
+public struct JourneyDiagram: Sendable, Equatable {
+    public var title: String?
+    public var sections: [JourneySection]
 }
 
 // MARK: Flowchart
