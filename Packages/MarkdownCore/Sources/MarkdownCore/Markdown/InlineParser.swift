@@ -114,6 +114,10 @@ struct InlineParser: Sendable {
                         pos += 1
                     }
                 case "]": handleCloseBracket()
+                case "$":
+                    if !handleMath() { pendingText.append(c); pos += 1 }
+                case ":":
+                    if !handleEmoji() { pendingText.append(c); pos += 1 }
                 case "<": handleAngle()
                 case "&": handleEntity()
                 case "\n": handleNewline()
@@ -430,6 +434,63 @@ struct InlineParser: Sendable {
             pos += 1
             while char(at: pos) == " " { pos += 1 }
             append(trailing >= 2 ? .lineBreak : .softBreak)
+        }
+
+        /// GitHub emoji shortcodes, `:rocket:`. Unknown names stay text.
+        mutating func handleEmoji() -> Bool {
+            var i = pos + 1
+            while i < chars.count, i - pos <= 64, let a = chars[i].asciiValue,
+                  (a >= 97 && a <= 122) || (a >= 48 && a <= 57) || a == 95 || a == 43 || a == 45 { i += 1 }
+            guard i < chars.count, chars[i] == ":", i > pos + 1,
+                  let emoji = EmojiTable.shortcodes[String(chars[(pos + 1)..<i])] else { return false }
+            pendingText += emoji
+            pos = i + 1
+            return true
+        }
+
+        /// Math as GitHub writes it: `$…$`, `$$…$$` and `` $`…`$ ``. A `$` opens only before a
+        /// non-space and closes only after one, and not right before a digit, so prices stay text.
+        mutating func handleMath() -> Bool {
+            if char(at: pos + 1) == "`" {
+                var i = pos + 1
+                var run = 0
+                while char(at: i) == "`" { run += 1; i += 1 }
+                var k = i
+                while k < chars.count, k - pos < 4000 {
+                    guard chars[k] == "`" else { k += 1; continue }
+                    let closeStart = k
+                    var r = 0
+                    while char(at: k) == "`" { r += 1; k += 1 }
+                    if r == run {
+                        guard char(at: k) == "$" else { return false }
+                        append(.math(String(chars[i..<closeStart]).trimmingCharacters(in: .whitespaces)))
+                        pos = k + 1
+                        return true
+                    }
+                }
+                return false
+            }
+            let display = char(at: pos + 1) == "$"
+            let start = pos + (display ? 2 : 1)
+            guard let first = char(at: start), !first.isWhitespace, first != "$" else { return false }
+            var k = start
+            while k < chars.count, k - start < 4000 {
+                let c = chars[k]
+                if c == "\\" { k += 2; continue }
+                if c == "$" {
+                    if display {
+                        guard char(at: k + 1) == "$" else { return false }
+                    } else {
+                        guard !chars[k - 1].isWhitespace, !(char(at: k + 1)?.isNumber ?? false) else { return false }
+                    }
+                    let latex = String(chars[start..<k]).replacingOccurrences(of: "\n", with: " ")
+                    append(.math(latex.trimmingCharacters(in: .whitespaces)))
+                    pos = k + (display ? 2 : 1)
+                    return true
+                }
+                k += 1
+            }
+            return false
         }
 
         /// GFM extended autolinks: `https://…`, `http://…`, `www.…`.

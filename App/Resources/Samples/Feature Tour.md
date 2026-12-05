@@ -18,6 +18,7 @@ A quick tour of everything **Markdown Viewer** renders natively — no web views
 - [Lists, quotes and callouts](#lists-quotes-and-callouts)
 - [Links to the web](#links-to-the-web)
 - [HTML in Markdown](#html-in-markdown)
+- [Math and emoji](#math-and-emoji)
 - [Footnotes](#footnotes)
 
 ---
@@ -238,6 +239,22 @@ print("Hello from inside <details>")
   <tr><td><code>&lt;p align="center"&gt;</code></td><td>Centered content</td></tr>
   <tr><td><code>&lt;picture&gt;</code></td><td>The image for the current light or dark appearance</td></tr>
 </table>
+
+## Math and Emoji
+
+Inline math goes between dollar signs: the roots of $ax^2 + bx + c = 0$ are $x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$, and $`e^{i\pi} + 1 = 0`$ works too. A price like $5 is left alone.
+
+Display math goes between `$$` lines or in a `math` code block:
+
+$$
+\sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}
+$$
+
+```math
+\begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix}
+```
+
+GitHub emoji shortcodes become emoji :sparkles: :rocket: :+1:. Long-press a formula to copy its LaTeX.
 
 [^native]: Diagrams, tables and code are drawn with SwiftUI. Only links to web pages, PDFs and media use WebKit.
 [^order]: Definitions can sit anywhere in the file, in any order. Ones nothing refers to are left out, as on GitHub.

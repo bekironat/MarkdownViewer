@@ -116,6 +116,8 @@ public indirect enum MarkdownInline: Sendable, Equatable {
     case anchor(String)
     /// `[^label]`, numbered in reference order once the whole document is parsed.
     case footnoteReference(label: String, number: Int)
+    /// `$…$` math: LaTeX source, drawn as readable text (see `LaTeXText`).
+    case math(String)
 }
 
 extension Array where Element == MarkdownInline {
@@ -134,6 +136,7 @@ extension MarkdownInline {
         case .emphasis(let c), .strong(let c), .strikethrough(let c): out += c.plainText
         case .link(_, _, let c): out += c.plainText
         case .image(_, let alt, _, _, _): out += alt
+        case .math(let latex): out += LaTeXText.plainText(latex)
         case .softBreak, .lineBreak: out += " "
         case .html, .anchor, .footnoteReference: break
         }

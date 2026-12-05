@@ -84,6 +84,8 @@ enum InlineRenderer {
                 applyHTML(tag, style: &style, stack: &htmlStack)
             case .anchor:
                 break
+            case .math(let latex):
+                out.append(math(latex, style: style))
             case .footnoteReference(let label, let number):
                 var s = style
                 s.link = InternalLink.url(for: "#" + Footnote.anchor(for: label))
@@ -141,6 +143,22 @@ enum InlineRenderer {
         if style.subscriptText { a.baselineOffset = -3 }
         if let link = style.link { a.link = link }
         return a
+    }
+
+    /// LaTeX as readable text in a serif face, with real raised and lowered runs for `^` and `_`.
+    static func math(_ latex: String, style: InlineStyle) -> AttributedString {
+        var out = AttributedString()
+        for run in LaTeXText.runs(latex) {
+            var textStyle = style.textStyle
+            for _ in 0..<min(abs(run.level), 2) { textStyle = smaller(smaller(textStyle)) }
+            var piece = AttributedString(run.text)
+            piece.font = Font.system(textStyle, design: .serif).weight(style.weight)
+            if run.level != 0 { piece.baselineOffset = CGFloat(run.level) * (run.level > 0 ? 6 : 4) }
+            if let link = style.link { piece.link = link }
+            if let color = style.color { piece.foregroundColor = color }
+            out.append(piece)
+        }
+        return out
     }
 
     private static func smaller(_ style: Font.TextStyle) -> Font.TextStyle {

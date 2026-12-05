@@ -317,6 +317,13 @@ struct BlockParser {
                 continue
             }
 
+            if trimmed.hasPrefix("$$"), let (latex, next) = Self.displayMath(lines, from: i) {
+                flush(&blocks, &paragraph, &self)
+                blocks.append(.code(language: "math", code: latex))
+                i = next
+                continue
+            }
+
             if let (level, text) = Self.atxHeading(trimmed) {
                 flush(&blocks, &paragraph, &self)
                 blocks.append(.heading(level: level, text: text))
@@ -675,7 +682,33 @@ struct BlockParser {
             || t.hasPrefix(">")
             || ListMarker(t) != nil
             || footnoteDefinition(t) != nil
+            || t.hasPrefix("$$")
             || (t.hasPrefix("<") && HTMLSupport.isBlockStart(t) && !t.hasPrefix("<a"))
+    }
+
+    /// `$$ … $$` display math, on one line or several: its LaTeX and the line after it. An opening
+    /// `$$` with no closing one before a blank line (or within 200 lines) isn't math.
+    static func displayMath(_ lines: ArraySlice<String>, from start: Int) -> (String, Int)? {
+        let first = lines[start].trimmingCharacters(in: .whitespaces).dropFirst(2)
+        if first.hasSuffix("$$"), first.count >= 3 {
+            return (String(first.dropLast(2)).trimmingCharacters(in: .whitespaces), start + 1)
+        }
+        guard !first.contains("$$") else { return nil }
+        var body = first.isEmpty ? [] : [String(first)]
+        var k = start + 1
+        while k < lines.endIndex, k - start <= 200 {
+            let line = lines[k]
+            if line.isBlankLine { return nil }
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasSuffix("$$") {
+                let last = t.dropLast(2)
+                if !last.isEmpty { body.append(String(last)) }
+                return (body.joined(separator: "\n"), k + 1)
+            }
+            body.append(t)
+            k += 1
+        }
+        return nil
     }
 
     static func tableDelimiterRow(_ line: String) -> [TableAlignment]? {

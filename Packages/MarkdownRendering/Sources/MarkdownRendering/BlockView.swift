@@ -30,6 +30,8 @@ public struct BlockView: View {
         case .codeBlock(let language, let code):
             if language == "mermaid" {
                 MermaidBlockView(source: code)
+            } else if language == "math" {
+                MathBlockView(latex: code)
             } else {
                 CodeBlockView(language: language, code: code)
             }
@@ -294,6 +296,42 @@ struct FootnoteView: View {
                 }
             }
         }
+    }
+}
+
+/// Display math (`$$ … $$`, ```` ```math ````): the formula centered on its own, scrolling sideways
+/// when it's wider than the page. Long-press copies the LaTeX.
+struct MathBlockView: View {
+    let latex: String
+    @Environment(\.renderContext) private var context
+
+    var body: some View {
+        // Centered when it fits; scrolls sideways when it doesn't.
+        ViewThatFits(in: .horizontal) {
+            formulaText.frame(maxWidth: .infinity)
+            ScrollView(.horizontal) { formulaText }
+                .scrollIndicators(.hidden)
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button { Clipboard.copy(latex) } label: { Label("Copy LaTeX", systemImage: "doc.on.doc") }
+        }
+        .accessibilityLabel(LaTeXText.plainText(latex))
+    }
+
+    private var formulaText: some View {
+        Text(formula)
+            .multilineTextAlignment(.center)
+            .lineSpacing(6)
+            .fixedSize()
+            .padding(.vertical, 10)
+            .padding(.horizontal, 4)
+    }
+
+    private var formula: AttributedString {
+        var text = InlineRenderer.math(latex, style: InlineStyle(textStyle: .title3))
+        if !context.searchTerm.isEmpty { InlineRenderer.highlight(context.searchTerm, in: &text) }
+        return text
     }
 }
 
