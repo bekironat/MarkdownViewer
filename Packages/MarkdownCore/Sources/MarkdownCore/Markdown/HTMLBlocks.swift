@@ -675,6 +675,26 @@ extension BlockConverter {
         return closing
     }
 
+    /// `result[k]` is true when no HTML container (`<details>`, `<div>`…) is left open after
+    /// `raws[0..<k]`, so nothing later can pull those blocks into a container.
+    static func balancedPrefixes(in raws: [RawBlock]) -> [Bool] {
+        var stack: [String] = []
+        var result = [true]
+        result.reserveCapacity(raws.count + 1)
+        for raw in raws {
+            if case .html(let html) = raw {
+                var summary = HTMLTreeBuilder()
+                summary.feed(html)
+                for name in summary.unmatchedClosers {
+                    if let index = stack.lastIndex(of: name) { stack.removeSubrange(index...) }
+                }
+                stack.append(contentsOf: summary.openContainers)
+            }
+            result.append(stack.isEmpty)
+        }
+        return result
+    }
+
     /// One block for the slot: the converted content, or the raw HTML when nothing in it is visible
     /// (comments, `<a id>` anchors), which keeps anchor lookup working.
     private static func single(_ blocks: [MarkdownBlock], source: String) -> MarkdownBlock {

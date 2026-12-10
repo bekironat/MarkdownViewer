@@ -54,32 +54,41 @@ public enum MarkdownParser {
             collectAnchors(in: block, index: index, anchors: &anchors, outline: &outline)
         }
 
-        if !blockParser.footnotes.isEmpty {
-            // Number references in reading order, then append the referenced footnotes in that
-            // order (GitHub drops definitions nothing refers to). A footnote may itself refer to
-            // a later one, so the list can grow while it's being walked.
-            var numbering = FootnoteNumbering()
-            for i in blocks.indices { blocks[i] = numbering.apply(to: blocks[i], blockIndex: i) }
-            var next = 0
-            if !numbering.order.isEmpty, anchors["footnotes"] == nil {
-                // A "Footnotes" entry at the document's section level, so the outline reaches them.
-                let level = outline.map(\.level).filter { $0 > 1 }.min() ?? 2
-                outline.append(OutlineItem(level: level, title: "Footnotes", anchor: "footnotes", blockIndex: blocks.count))
-                anchors["footnotes"] = blocks.count
-            }
-            while next < numbering.order.count {
-                let label = numbering.order[next]
-                next += 1
-                let index = blocks.count
-                let content = converter.convertBlocks(blockParser.footnotes[label] ?? [], slugger: &slugger).map {
-                    numbering.apply(to: $0, blockIndex: index)
-                }
-                blocks.append(MarkdownBlock.footnote(Footnote(number: next, label: label, blocks: content)).limitingNesting(to: maxBlockNesting))
-                anchors[Footnote.anchor(for: label)] = index
-            }
-            anchors.merge(numbering.referenceAnchors) { existing, _ in existing }
-        }
+        appendFootnotes(blockParser.footnotes, to: &blocks, anchors: &anchors, outline: &outline,
+                        converter: &converter, slugger: &slugger)
         return MarkdownDocument(blocks: blocks, anchors: anchors, outline: outline, metadataTitle: frontMatter?.title)
+    }
+
+    /// Numbers footnote references in reading order and appends the referenced footnotes.
+    static func appendFootnotes(
+        _ footnotes: [String: [RawBlock]], to blocks: inout [MarkdownBlock],
+        anchors: inout [String: Int], outline: inout [OutlineItem],
+        converter: inout BlockConverter, slugger: inout Slugger
+    ) {
+        guard !footnotes.isEmpty else { return }
+        // Number references in reading order, then append the referenced footnotes in that
+        // order (GitHub drops definitions nothing refers to). A footnote may itself refer to
+        // a later one, so the list can grow while it's being walked.
+        var numbering = FootnoteNumbering()
+        for i in blocks.indices { blocks[i] = numbering.apply(to: blocks[i], blockIndex: i) }
+        var next = 0
+        if !numbering.order.isEmpty, anchors["footnotes"] == nil {
+            // A "Footnotes" entry at the document's section level, so the outline reaches them.
+            let level = outline.map(\.level).filter { $0 > 1 }.min() ?? 2
+            outline.append(OutlineItem(level: level, title: "Footnotes", anchor: "footnotes", blockIndex: blocks.count))
+            anchors["footnotes"] = blocks.count
+        }
+        while next < numbering.order.count {
+            let label = numbering.order[next]
+            next += 1
+            let index = blocks.count
+            let content = converter.convertBlocks(footnotes[label] ?? [], slugger: &slugger).map {
+                numbering.apply(to: $0, blockIndex: index)
+            }
+            blocks.append(MarkdownBlock.footnote(Footnote(number: next, label: label, blocks: content)).limitingNesting(to: maxBlockNesting))
+            anchors[Footnote.anchor(for: label)] = index
+        }
+        anchors.merge(numbering.referenceAnchors) { existing, _ in existing }
     }
 
     static func normalizeLines(_ source: String) -> [String] {
@@ -114,7 +123,7 @@ public enum MarkdownParser {
         return out + line[index...]
     }
 
-    private static func collectAnchors(
+    static func collectAnchors(
         in block: MarkdownBlock, index: Int,
         anchors: inout [String: Int], outline: inout [OutlineItem]
     ) {
@@ -162,7 +171,7 @@ public enum MarkdownParser {
 
 // MARK: - Raw block tree (before inline parsing)
 
-indirect enum RawBlock {
+indirect enum RawBlock: Sendable {
     case heading(level: Int, text: String)
     case paragraph(String)
     case code(language: String?, code: String)
@@ -196,7 +205,7 @@ enum FrontMatter {
         return (yaml ? "yaml" : "toml", body.joined(separator: "\n"), title(in: body, yaml: yaml))
     }
 
-    private static func isKeyValue(_ line: String, yaml: Bool) -> Bool {
+    static func isKeyValue(_ line: String, yaml: Bool) -> Bool {
         let pattern = yaml ? #"^[A-Za-z0-9_][\w\- ]*:(\s|$)"# : #"^([A-Za-z0-9_][\w\-]*\s*=|\[)"#
         return line.range(of: pattern, options: .regularExpression) != nil
     }
@@ -259,7 +268,7 @@ struct FootnoteNumbering {
     }
 }
 
-struct LinkReference: Sendable {
+struct LinkReference: Sendable, Equatable {
     var destination: String
     var title: String?
 }
@@ -272,6 +281,9 @@ struct BlockParser {
     var footnotes: [String: [RawBlock]] = [:]
     /// How many quotes, list items and footnotes enclose the lines being parsed.
     private var depth = 0
+    /// When set, the line each top-level block starts on (parallel to the returned blocks).
+    /// `MarkdownStream` uses it to know where the unfinished end of a document begins.
+    var topLevelStarts: [Int]?
     /// Deeper nesting is kept as plain text. Unbounded nesting would let a few hundred bytes of
     /// `>>>>…` exhaust the stack.
     static let maxNesting = 16
@@ -301,9 +313,28 @@ struct BlockParser {
             paragraph.removeAll()
         }
 
+        let recording = depth == 0 && topLevelStarts != nil
+        var paragraphStart = i
+
         while i < lines.endIndex {
             // A document the reader has left stops parsing early; its result is thrown away.
             if Task.isCancelled { break }
+            if paragraph.isEmpty { paragraphStart = i }
+            let iterationStart = i
+            let pendingParagraph = !paragraph.isEmpty
+            defer {
+                if recording {
+                    // Merged blocks (setext headings, definition lists) keep the earliest start;
+                    // a block that consumed the pending paragraph starts where the paragraph did.
+                    topLevelStarts!.removeLast(max(0, topLevelStarts!.count - blocks.count))
+                    var first = true
+                    while topLevelStarts!.count < blocks.count {
+                        let consumed = first && pendingParagraph && paragraph.isEmpty
+                        topLevelStarts!.append(consumed ? paragraphStart : iterationStart)
+                        first = false
+                    }
+                }
+            }
             let line = lines[i]
             if line.isBlankLine {
                 flush(&blocks, &paragraph, &self)
@@ -492,6 +523,7 @@ struct BlockParser {
             i += 1
         }
         flush(&blocks, &paragraph, &self)
+        if recording, topLevelStarts!.count < blocks.count { topLevelStarts!.append(paragraphStart) }
         return blocks
     }
 

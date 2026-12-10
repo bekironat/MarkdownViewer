@@ -69,6 +69,16 @@ struct LibraryView: View {
                                     systemImage: "sparkles.rectangle.stack")
                         }
                     }
+                    #if DEBUG
+                    if let tour = library.samples.first {
+                        NavigationLink {
+                            StreamingDemoView(url: tour)
+                        } label: {
+                            FileRow(name: "Streaming Demo", subtitle: "Debug builds only",
+                                    systemImage: "text.append")
+                        }
+                    }
+                    #endif
                 }
             }
         }

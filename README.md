@@ -20,6 +20,7 @@ A fully native Markdown reader. It uses SwiftUI and Swift only: no web views and
   - timeline and journey
 
   Tap a diagram for a full-screen, pinch-to-zoom view. Diagram types that aren't supported show their source instead.
+- **Streaming**: `MarkdownStream` (MarkdownCore) parses text that arrives a piece at a time, such as a reply streaming from a server or a model. Only the unfinished end is parsed again, and finished blocks keep their identity, so views don't redraw them. After every chunk the result equals a full parse. `StreamingMarkdownView(text:)` (MarkdownRendering) wraps it for SwiftUI, and `MarkdownDocumentView` shows any parsed document. Debug builds have a *Streaming Demo* sample.
 - **Navigation**:
   - The table of contents opens as a side column on iPad and a sheet on iPhone. You can filter it and choose how many heading levels it shows.
   - Heading anchors match GitHub's, so links like `[x](#2-variables--constants)` work.
