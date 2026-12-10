@@ -4,8 +4,10 @@ import Foundation
 public struct Slugger: Sendable {
     private var seen: [String: Int] = [:]
 
+    /// Creates a slugger that has seen no headings yet.
     public init() {}
 
+    /// The slug for a heading's text. A repeated slug gets `-1`, `-2`… as on GitHub.
     public mutating func slug(for text: String) -> String {
         let base = Self.baseSlug(text)
         if let count = seen[base] {
@@ -23,6 +25,7 @@ public struct Slugger: Sendable {
         if seen[id] == nil { seen[id] = 1 }
     }
 
+    /// The slug for `text` before duplicates are numbered: lowercased, punctuation removed, spaces as hyphens.
     public static func baseSlug(_ text: String) -> String {
         var out = String.UnicodeScalarView()
         for scalar in text.lowercased().unicodeScalars {
@@ -218,6 +221,13 @@ struct BlockConverter {
                 DefinitionItem(term: inlineParser.parse(item.term),
                                definitions: item.definitions.map { convertBlocks($0, slugger: &slugger) })
             })
+        case .admonition(let kind, let title, let collapsible, let isOpen, let children):
+            let heading = title.map { inlineParser.parse($0) } ?? [.text(kind.prefix(1).uppercased() + kind.dropFirst())]
+            return .admonition(Admonition(kind: kind, title: heading, blocks: convertBlocks(children, slugger: &slugger),
+                                          collapsible: collapsible, isOpen: isOpen))
+        case .tabs(let tabs, let selected):
+            return .tabs(tabs.map { MarkdownTab(title: inlineParser.parse($0.title), blocks: convertBlocks($0.blocks, slugger: &slugger)) },
+                         selected: selected)
         }
     }
 

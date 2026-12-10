@@ -1,6 +1,9 @@
 import Foundation
 
+/// Parses Mermaid diagram source (the inside of a ```mermaid fence).
 public enum MermaidParser {
+    /// Parses `source`. Unknown diagram types and oversized diagrams come back as
+    /// MermaidDiagram/unsupported(kind:), so the caller can show the source instead.
     public static func parse(_ source: String) -> MermaidDiagram {
         var lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         lines = stripFrontMatterAndDirectives(lines)
@@ -33,6 +36,20 @@ public enum MermaidParser {
             return .timeline(TimelineParser.parse(lines: body))
         case "journey":
             return .journey(JourneyParser.parse(lines: body))
+        case "quadrantchart":
+            return .quadrant(QuadrantParser.parse(lines: body))
+        case "xychart-beta", "xychart":
+            return .xyChart(XYChartParser.parse(header: header, lines: body))
+        case "sankey-beta", "sankey":
+            return .sankey(SankeyParser.parse(lines: body))
+        case "block-beta", "block":
+            return .block(BlockDiagramParser.parse(lines: body))
+        case "requirementdiagram":
+            return .flowchart(RequirementParser.parse(lines: body))
+        case "c4context", "c4container", "c4component", "c4dynamic", "c4deployment":
+            return .flowchart(C4Parser.parse(lines: body))
+        case "architecture-beta", "architecture":
+            return .flowchart(ArchitectureParser.parse(lines: body))
         default:
             return .unsupported(kind: keyword.isEmpty ? header : keyword)
         }
@@ -54,6 +71,13 @@ public enum MermaidParser {
         case "journey": return "User journey"
         case "sequencediagram": return "Sequence diagram"
         case "pie": return "Pie chart"
+        case "quadrantchart": return "Quadrant chart"
+        case "xychart-beta", "xychart": return "XY chart"
+        case "sankey-beta", "sankey": return "Sankey diagram"
+        case "block-beta", "block": return "Block diagram"
+        case "requirementdiagram": return "Requirement diagram"
+        case "c4context", "c4container", "c4component", "c4dynamic", "c4deployment": return "C4 diagram"
+        case "architecture-beta", "architecture": return "Architecture diagram"
         default: return "Flowchart"
         }
     }
@@ -150,7 +174,8 @@ struct FlowchartBuilder {
     func resolved(direction: FlowDirection) -> FlowchartDiagram {
         var e = edges
         var n = nodes
-        let groupIDs = Dictionary(uniqueKeysWithValues: subgraphs.map { ($0.id, $0) })
+        // A repeated subgraph id keeps its first definition rather than crashing.
+        let groupIDs = Dictionary(subgraphs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         func representative(_ id: String) -> String {
             guard let g = groupIDs[id] else { return id }
             if let first = g.nodeIDs.first { return first }

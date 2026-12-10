@@ -70,6 +70,12 @@ struct HostileInputTests {
         ("open brackets", "[ "),
         ("unclosed titles", "[a](b \"t "),
         ("mixed emphasis", "*a **b "),
+        ("carets", "a^b "),
+        ("highlights", "==a "),
+        ("inserts", "++a "),
+        ("docusaurus openers", ":::note\n"),
+        ("mkdocs tabs", "=== \"t\"\n    x\n"),
+        ("mkdocs admonitions", "!!! note\n    x\n"),
     ])
     func parsingStaysLinear(name: String, unit: String) {
         _ = Self.time(String(repeating: unit, count: 2000))   // warm up
@@ -86,7 +92,11 @@ struct HostileInputTests {
         ("blank lines inside a definition", "Term\n: definition\n", "\n"),
     ])
     func definitionListsStayLinear(name: String, prefix: String, unit: String) {
-        func run(_ n: Int) -> Duration { Self.time(prefix + String(repeating: unit, count: n) + "    more\n").1 }
+        // The fastest of three runs, so one slow moment on a busy machine can't fail the ratio.
+        func run(_ n: Int) -> Duration {
+            let input = prefix + String(repeating: unit, count: n) + "    more\n"
+            return (0..<3).map { _ in Self.time(input).1 }.min()!
+        }
         _ = run(2000)
         let small = run(10000), large = run(40000)
         let ratio = large / max(small, .milliseconds(1))

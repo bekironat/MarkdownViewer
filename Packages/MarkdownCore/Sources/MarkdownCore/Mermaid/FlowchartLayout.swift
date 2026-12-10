@@ -1,18 +1,21 @@
 import CoreGraphics
 import Foundation
 
+/// Wrapped text placed in a laid-out diagram.
 public struct DiagramLabel: Sendable, Equatable {
     public var lines: [String]
     public var center: CGPoint
     public var size: CGSize
 }
 
+/// A cubic Bézier piece of an edge path.
 public struct BezierSegment: Sendable, Equatable {
     public var control1: CGPoint
     public var control2: CGPoint
     public var end: CGPoint
 }
 
+/// A flowchart node with its final frame.
 public struct LaidOutNode: Sendable {
     public var id: String
     public var shape: NodeShape
@@ -20,6 +23,7 @@ public struct LaidOutNode: Sendable {
     public var label: DiagramLabel
 }
 
+/// A flowchart edge as a path of Bézier segments.
 public struct LaidOutEdge: Sendable {
     public var start: CGPoint
     public var segments: [BezierSegment]
@@ -34,6 +38,7 @@ public struct LaidOutEdge: Sendable {
     public var startTangentTo: CGPoint { segments.first?.control1 ?? start }
 }
 
+/// A subgraph's box in a laid-out flowchart.
 public struct LaidOutCluster: Sendable {
     public var frame: CGRect
     public var title: DiagramLabel
@@ -53,6 +58,7 @@ public struct FlowchartLayout: Sendable {
     static let nodeSeparation: CGFloat = 36
     static let layerGap: CGFloat = 22
 
+    /// Lays out `diagram`, measuring labels with `measurer`.
     public static func make(_ diagram: FlowchartDiagram, measurer: TextMeasurer = TextMeasurer()) -> FlowchartLayout {
         var engine = Engine(diagram: diagram, measurer: measurer)
         return engine.run()
@@ -503,8 +509,37 @@ private struct Engine {
 }
 
 extension FlowchartLayout {
+    /// A cluster grows upward for its title after layout, into the space where an incoming
+    /// edge's label sits. When the two would overlap, the title moves to the cluster's left edge.
+    mutating func moveCoveredClusterTitles() {
+        let labelRects = edges.compactMap { edge in
+            edge.label.map { CGRect(x: $0.center.x - $0.size.width / 2 - 5, y: $0.center.y - $0.size.height / 2 - 3,
+                                    width: $0.size.width + 10, height: $0.size.height + 6) }
+        }
+        for i in clusters.indices {
+            let t = clusters[i].title
+            guard !t.lines.isEmpty else { continue }
+            let rect = CGRect(x: t.center.x - t.size.width / 2, y: t.center.y - t.size.height / 2, width: t.size.width, height: t.size.height)
+            let covering = labelRects.filter { $0.intersects(rect) }
+            guard !covering.isEmpty else { continue }
+            // Whichever side of the labels has more room.
+            let frame = clusters[i].frame
+            let leftRoom = (covering.map(\.minX).min() ?? frame.midX) - frame.minX
+            let rightRoom = frame.maxX - (covering.map(\.maxX).max() ?? frame.midX)
+            // Too narrow either way: widen the cluster on its roomier side so the title fits.
+            let deficit = t.size.width + 12 - max(leftRoom, rightRoom)
+            if deficit > 0 {
+                if leftRoom >= rightRoom { clusters[i].frame.origin.x -= deficit }
+                clusters[i].frame.size.width += deficit
+            }
+            let grown = clusters[i].frame
+            clusters[i].title.center.x = leftRoom >= rightRoom ? grown.minX + 6 + t.size.width / 2 : grown.maxX - 6 - t.size.width / 2
+        }
+    }
+
     /// Translates everything so the drawing starts at `margin` and computes the final size.
     mutating func normalize() {
+        moveCoveredClusterTitles()
         var bounds = CGRect.null
         for n in nodes { bounds = bounds.union(n.frame) }
         for c in clusters { bounds = bounds.union(c.frame) }

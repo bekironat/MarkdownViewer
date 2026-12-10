@@ -34,6 +34,8 @@ struct ReaderView: View {
     @State private var pendingExternalURL: URL?
     /// False until the saved position has been restored, so leaving early doesn't overwrite it.
     @State private var positionRestored = false
+    /// The whole document as one text, for selections that span several blocks.
+    @State private var showSelectableText = false
 
     var body: some View {
         content
@@ -72,6 +74,17 @@ struct ReaderView: View {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(linkError ?? "")
+            }
+            .sheet(isPresented: $showSelectableText) {
+                NavigationStack {
+                    SelectableMarkdownView(model.document)
+                        .navigationTitle("Select Text")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) { Button("Done") { showSelectableText = false } }
+                        }
+                }
+                .presentationSizing(.page)
             }
             .externalLinkConfirmation($pendingExternalURL)
             .environment(\.openURL, OpenURLAction(handler: handleLink))
@@ -169,6 +182,7 @@ struct ReaderView: View {
                 Toggle(isOn: $settings.showLineNumbers) { Label("Line Numbers", systemImage: "list.number") }
                 Divider()
                 Button { jump(to: 0, recordHistory: true) } label: { Label("Go to Top", systemImage: "arrow.up.to.line") }
+                Button { showSelectableText = true } label: { Label("Select Text", systemImage: "selection.pin.in.out") }
                 if RemoteMarkdown.isRemote(ref.url) {
                     Button { Task { await model.load(ref.url, reload: true, options: settings.parseOptions) } } label: {
                         Label("Reload", systemImage: "arrow.clockwise")

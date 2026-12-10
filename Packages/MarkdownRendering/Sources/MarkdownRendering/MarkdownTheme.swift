@@ -18,6 +18,7 @@ public struct MarkdownTheme: Sendable, Equatable {
 
     /// Paragraphs, lists, quotes and tables.
     public var bodyFontDesign: Font.Design = .default
+    /// Headings.
     public var headingFontDesign: Font.Design = .default
     /// Inline code and code blocks.
     public var codeFontDesign: Font.Design = .monospaced
@@ -36,14 +37,18 @@ public struct MarkdownTheme: Sendable, Equatable {
 
     // MARK: Code
 
+    /// Code block background.
     public var codeBackground: Color = .codeBackground
+    /// The bar above a code block, with its language and Copy button.
     public var codeHeaderBackground: Color = .codeHeader
+    /// Behind `inline code`.
     public var inlineCodeBackground: Color = .inlineCodeBackground
     /// Overrides for syntax highlighting colors; kinds not listed keep the Xcode-like defaults.
     public var syntaxColors: [TokenKind: Color] = [:]
 
     // MARK: Tables, rules and quotes
 
+    /// Table header row.
     public var tableHeaderBackground: Color = .tableHeader
     /// Background of every other table row.
     public var tableStripe: Color = .tableStripe
@@ -53,8 +58,10 @@ public struct MarkdownTheme: Sendable, Equatable {
     public var quoteBarColor: Color?
     /// Overrides for `> [!NOTE]`-style callout colors.
     public var calloutColors: [Callout: Color] = [:]
+    /// Behind search matches and `==highlighted==` text.
     public var searchHighlight: Color = .searchHighlight
 
+    /// The default theme. Same as `MarkdownTheme.default`.
     public init() {}
 
     /// The reader's own look.
@@ -88,6 +95,7 @@ public struct MarkdownTheme: Sendable, Equatable {
 }
 
 extension EnvironmentValues {
+    /// The theme for Markdown views below. Set it with `markdownTheme(_:)`.
     @Entry public var markdownTheme = MarkdownTheme.default
 }
 

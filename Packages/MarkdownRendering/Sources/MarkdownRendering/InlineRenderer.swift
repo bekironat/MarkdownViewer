@@ -4,8 +4,11 @@ import SwiftUI
 /// Internal links are wrapped in this scheme so the reader's `OpenURLAction` can tell them
 /// apart from web links and resolve them (anchors, relative files) itself.
 public enum InternalLink {
+    /// The URL scheme internal links use.
     public static let scheme = "mdviewer-link"
 
+    /// The URL a link with `destination` opens: web, mail and phone links as they are, anything
+    /// else (anchors, relative paths, wiki links) wrapped in scheme.
     public static func url(for destination: String) -> URL? {
         let trimmed = destination.trimmingCharacters(in: .whitespaces)
         if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
@@ -19,6 +22,7 @@ public enum InternalLink {
         return components.url
     }
 
+    /// The original destination of an internal link, or nil if `url` isn't one.
     public static func destination(from url: URL) -> String? {
         guard url.scheme == scheme else { return nil }
         return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "to" })?.value
@@ -91,6 +95,21 @@ enum InlineRenderer {
                 break
             case .math(let latex):
                 out.append(math(latex, style: style))
+            case .mark(let kind, let children):
+                var s = style
+                switch kind {
+                case .highlight: s.highlight = true
+                case .superscript: s.superscript = true
+                case .inserted: s.underline = true
+                }
+                append(children, style: &s, htmlStack: &htmlStack, into: &out)
+            case .abbreviation(let text, let title):
+                var piece = leaf(text, style)
+                if style.link == nil, let url = AbbreviationLink.url(word: text, title: title) {
+                    piece.link = url
+                    piece.underlineStyle = Text.LineStyle(pattern: .dot)
+                }
+                out.append(piece)
             case .footnoteReference(let label, let number):
                 var s = style
                 s.link = InternalLink.url(for: "#" + Footnote.anchor(for: label))

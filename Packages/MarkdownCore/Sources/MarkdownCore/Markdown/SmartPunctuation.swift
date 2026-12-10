@@ -13,6 +13,7 @@ enum SmartPunctuation {
             case .emphasis(let c): return .emphasis(apply(c, previous: &previous))
             case .strong(let c): return .strong(apply(c, previous: &previous))
             case .strikethrough(let c): return .strikethrough(apply(c, previous: &previous))
+            case .mark(let kind, let c): return .mark(kind, apply(c, previous: &previous))
             case .link(let destination, let title, let c):
                 return .link(destination: destination, title: title, content: apply(c, previous: &previous))
             case .softBreak, .lineBreak:

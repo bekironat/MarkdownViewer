@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 
+/// Positions for every part of a sequence diagram: participants, lifelines, messages, notes and blocks.
 public struct SequenceLayout: Sendable {
     public struct Participant: Sendable {
         public var label: DiagramLabel
@@ -40,6 +41,7 @@ public struct SequenceLayout: Sendable {
     public var lifelineTop: CGFloat
     public var lifelineBottom: CGFloat
 
+    /// Lays out `diagram`, measuring labels with `measurer`.
     public static func make(_ diagram: SequenceDiagram, measurer: TextMeasurer = TextMeasurer()) -> SequenceLayout {
         let margin: CGFloat = 16
         let parts = diagram.participants

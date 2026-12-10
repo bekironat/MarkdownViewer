@@ -4,11 +4,14 @@ import Foundation
 /// runs drawn raised or lowered, `\frac{a}{b}` becomes `a/b`, matrices and `aligned` become lines.
 /// It doesn't typeset (no stacked fractions or big operators); it makes the formula legible.
 public enum LaTeXText {
+    /// A piece of formula text at one height.
     public struct Run: Sendable, Equatable {
+        /// The text, with LaTeX commands already turned into symbols.
         public var text: String
         /// 0 on the baseline, +1 per superscript level, −1 per subscript level.
         public var level: Int
 
+        /// Creates a run of `text` at `level`.
         public init(_ text: String, level: Int = 0) {
             self.text = text
             self.level = level
@@ -50,7 +53,7 @@ public enum LaTeXText {
 
     // MARK: - Parser
 
-    private struct Parser {
+    struct Parser {
         let chars: [Character]
         var pos = 0
         /// Deeper groups are copied as source: keeps hostile input from exhausting the stack.

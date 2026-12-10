@@ -20,6 +20,7 @@ struct MarkdownStreamTests {
         "Line one\r\nLine two\r\n\r\n# Heading\r\n\r\n\tTabbed code\r\n",
         "\u{FEFF}# BOM heading\n\nText with \"quotes\" -- and dashes... ok\n",
         "## Same\n\n## Same\n\n## Same {#custom}\n\n## custom\n\n<a id=\"anchor\"></a>\n\n## Same\n",
+        "Use ==this== and x^2^ and ++that++ with HTML.\n\n!!! note \"Title\"\n    Body\n\n    More\n\n=== \"A\"\n    a\n\n=== \"B\"\n    b\n\n:::tip[Hi]\nText\n:::\n\nEnd HTML\n\n*[HTML]: Hyper Text\n",
     ]
 
     static func expectAgrees(_ stream: MarkdownStream, _ context: String, sourceLocation: SourceLocation = #_sourceLocation) {

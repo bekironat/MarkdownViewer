@@ -3,8 +3,10 @@ import SwiftUI
 
 /// A fenced code block handed to a custom renderer.
 public struct MarkdownCodeBlock: Sendable, Hashable {
-    /// The first word of the fence's info string, lowercased (`chart` for ```` ```Chart title ````).
+    /// The first word of the fence's info string, lowercased: `chart` for a fence opened with
+    /// three backticks and `Chart title`.
     public var language: String
+    /// The code inside the fence.
     public var code: String
 }
 
@@ -12,7 +14,9 @@ public struct MarkdownCodeBlock: Sendable, Hashable {
 /// `markdownCodeBlockRenderer(for:content:)` and `markdownBlockRenderer(_:)`; they reach every block
 /// below, including blocks inside lists, quotes and `<details>`.
 public struct MarkdownRenderers: Sendable {
+    /// Draws a code block of a registered language.
     public typealias CodeRenderer = @MainActor @Sendable (MarkdownCodeBlock) -> AnyView
+    /// Draws any block, or returns nil to pass it on.
     public typealias BlockRenderer = @MainActor @Sendable (MarkdownBlock) -> AnyView?
 
     /// Lowercased language → renderer.
@@ -20,8 +24,10 @@ public struct MarkdownRenderers: Sendable {
     /// Tried innermost first; the first that returns a view wins.
     var blocks: [BlockRenderer] = []
 
+    /// Creates a set with no renderers.
     public init() {}
 
+    /// Whether no renderers are set, so every block is drawn the built-in way.
     public var isEmpty: Bool { codeBlocks.isEmpty && blocks.isEmpty }
 
     /// The host's view for `block`, or nil to draw it the built-in way.
@@ -35,22 +41,27 @@ public struct MarkdownRenderers: Sendable {
         return nil
     }
 
+    /// Draws code blocks of `languages` (matched case-insensitively) with `render`, replacing any
+    /// renderer already set for them.
     public mutating func setCodeRenderer(for languages: [String], _ render: @escaping CodeRenderer) {
         for language in languages { codeBlocks[language.lowercased()] = render }
     }
 
+    /// Adds a renderer that is tried before the ones already added.
     public mutating func addBlockRenderer(_ render: @escaping BlockRenderer) {
         blocks.append(render)
     }
 }
 
 extension EnvironmentValues {
+    /// The custom renderers for Markdown views below. Set them with
+    /// `markdownCodeBlockRenderer(for:content:)` and `markdownBlockRenderer(_:)`.
     @Entry public var markdownRenderers = MarkdownRenderers()
 }
 
 extension View {
-    /// Draws fenced code blocks in these languages with your own view, for example a chart from
-    /// ```` ```chart ```` data. Languages match case-insensitively; a renderer set closer to the
+    /// Draws fenced code blocks in these languages with your own view, for example a chart from the
+    /// data in a `chart` fence. Languages match case-insensitively; a renderer set closer to the
     /// Markdown replaces one set further out, including the built-in `mermaid` and `math`.
     ///
     /// ```swift
@@ -86,6 +97,7 @@ public struct DefaultBlockView: View {
     let block: MarkdownBlock
     var depth: Int
 
+    /// Draws `block` the built-in way. `depth` is how deeply it is nested in lists and quotes.
     public init(block: MarkdownBlock, depth: Int = 0) {
         self.block = block
         self.depth = depth

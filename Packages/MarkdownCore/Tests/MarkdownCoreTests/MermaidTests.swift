@@ -100,7 +100,7 @@ struct MermaidTests {
         }
         #expect(p.title == "Pets")
         #expect(p.slices == [PieSlice(label: "Dogs", value: 386), PieSlice(label: "Cats", value: 85.5)])
-        if case .unsupported(let kind) = MermaidParser.parse("quadrantChart\n title x") { #expect(kind == "quadrantchart") }
-        else { Issue.record("quadrantChart should be unsupported") }
+        if case .unsupported(let kind) = MermaidParser.parse("packet-beta\n title x") { #expect(kind == "packet-beta") }
+        else { Issue.record("packet-beta should be unsupported") }
     }
 }

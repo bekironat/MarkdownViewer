@@ -9,6 +9,9 @@ enum DiagramLayout {
     case gantt(GanttDiagram)
     case timeline(TimelineDiagram)
     case journey(JourneyDiagram)
+    case quadrant(QuadrantDiagram)
+    case xyChart(XYChartDiagram)
+    case sankey(SankeyDiagram)
     case unsupported(String)
 
     var size: CGSize? {
@@ -27,6 +30,9 @@ enum DiagramLayout {
         case .gantt: "Gantt chart"
         case .timeline: "Timeline"
         case .journey: "User journey"
+        case .quadrant: "Quadrant chart"
+        case .xyChart: "XY chart"
+        case .sankey: "Sankey diagram"
         case .unsupported(let kind): kind
         }
     }
@@ -48,6 +54,10 @@ final class DiagramCache {
         case .gantt(let g): layout = .gantt(g)
         case .timeline(let t): layout = .timeline(t)
         case .journey(let j): layout = .journey(j)
+        case .quadrant(let q): layout = .quadrant(q)
+        case .xyChart(let x): layout = .xyChart(x)
+        case .sankey(let k): layout = .sankey(k)
+        case .block(let b): layout = .flowchart(FlowchartLayout.make(b), name: "Block diagram")
         case .unsupported(let kind): layout = .unsupported(kind)
         }
         if storage.count >= 200 { storage.removeAll() }   // bounded: documents can hold many diagrams
@@ -137,6 +147,12 @@ struct MermaidBlockView: View {
             TimelineDiagramView(timeline: timeline).padding(12)
         case .journey(let journey):
             JourneyDiagramView(journey: journey).padding(12)
+        case .quadrant(let quadrant):
+            QuadrantDiagramView(chart: quadrant).padding(12)
+        case .xyChart(let chart):
+            XYChartDiagramView(chart: chart).padding(12)
+        case .sankey(let sankey):
+            SankeyDiagramView(diagram: sankey).padding(12)
         case .unsupported(let kind):
             VStack(alignment: .leading, spacing: 8) {
                 Label("“\(kind)” diagrams aren't drawn natively yet. Showing the source instead.", systemImage: "info.circle")

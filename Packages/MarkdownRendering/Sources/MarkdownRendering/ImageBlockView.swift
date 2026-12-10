@@ -168,7 +168,6 @@ struct ImageRequest: Sendable {
             data = body
         }
         try Task.checkCancellation()
-        // SVG (most badges outside shields.io) can't be decoded natively: the view shows the alt text.
         guard let image = LoadedImage.decode(data) else { throw URLError(.cannotDecodeContentData) }
         return image
     }
@@ -193,6 +192,10 @@ final class LoadedImage: @unchecked Sendable {
     var cost: Int { cgImage.bytesPerRow * cgImage.height }
 
     static func decode(_ data: Data) -> LoadedImage? {
+        if SVGRenderer.isSVG(data) {
+            guard let (image, size) = SVGRenderer.rasterize(data, maxPixelSize: maxPixelSize) else { return nil }
+            return LoadedImage(cgImage: image, naturalSize: size)
+        }
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetCount(source) > 0,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

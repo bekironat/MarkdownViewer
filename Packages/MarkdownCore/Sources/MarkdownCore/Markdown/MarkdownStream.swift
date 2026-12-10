@@ -19,6 +19,7 @@ import Foundation
 /// for await chunk in reply { stream.append(chunk); show(stream.document) }
 /// ```
 public struct MarkdownStream: Sendable {
+    /// The options every parse uses.
     public let options: MarkdownParser.Options
     /// Everything received so far.
     public private(set) var text = ""
@@ -46,15 +47,19 @@ public struct MarkdownStream: Sendable {
         /// Link references and footnotes defined in the committed text (the first definition wins).
         var references: [String: LinkReference] = [:]
         var footnotes: [String: [RawBlock]] = [:]
+        var abbreviations = Abbreviations()
         /// What `blocks` were converted with; when the whole document's set differs, they're redone.
         var convertedReferences: [String: LinkReference] = [:]
         var convertedFootnotes: Set<String> = []
+        var convertedAbbreviations = Abbreviations()
     }
 
+    /// Creates an empty stream.
     public init(options: MarkdownParser.Options = []) {
         self.options = options
     }
 
+    /// Creates a stream that has already received `text`.
     public init(_ text: String, options: MarkdownParser.Options = []) {
         self.init(options: options)
         append(text)
@@ -111,8 +116,11 @@ public struct MarkdownStream: Sendable {
         let starts = parser.topLevelStarts ?? []
         let references = committed.references.merging(parser.references) { first, _ in first }
         let footnotes = committed.footnotes.merging(parser.footnotes) { first, _ in first }
-        let inlineParser = InlineParser(references: references, footnotes: Set(footnotes.keys))
-        if references != committed.convertedReferences || Set(footnotes.keys) != committed.convertedFootnotes {
+        var abbreviations = committed.abbreviations
+        abbreviations.merge(parser.abbreviations)
+        let inlineParser = InlineParser(references: references, footnotes: Set(footnotes.keys), abbreviations: abbreviations)
+        if references != committed.convertedReferences || Set(footnotes.keys) != committed.convertedFootnotes
+            || abbreviations != committed.convertedAbbreviations {
             reconvertCommitted(with: inlineParser)
         }
 
@@ -124,6 +132,7 @@ public struct MarkdownStream: Sendable {
             if chunkParser.parseBlocks(lines[..<starts[count]]).count == count {
                 committed.references.merge(chunkParser.references) { first, _ in first }
                 committed.footnotes.merge(chunkParser.footnotes) { first, _ in first }
+                committed.abbreviations.merge(chunkParser.abbreviations)
                 let newRaws = Array(raws[..<count])
                 var converter = BlockConverter(inlineParser: inlineParser)
                 for block in converter.convertBlocks(newRaws, slugger: &committed.slugger) {
@@ -179,6 +188,7 @@ public struct MarkdownStream: Sendable {
         committed.slugger = slugger
         committed.convertedReferences = inlineParser.references
         committed.convertedFootnotes = inlineParser.footnotes
+        committed.convertedAbbreviations = inlineParser.abbreviations
     }
 
     /// Adds one converted top-level block the way `MarkdownParser.parse(_:options:)` would.

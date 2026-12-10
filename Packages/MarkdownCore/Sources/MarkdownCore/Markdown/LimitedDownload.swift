@@ -3,8 +3,11 @@ import Foundation
 /// Downloads that stop as soon as they pass a size limit, so a hostile or mistaken URL can't
 /// make the app buffer an unbounded response.
 public enum LimitedDownload {
+    /// Thrown when a download is bigger than its limit.
     public struct TooLarge: LocalizedError {
+        /// The limit, in bytes.
         public let limit: Int
+        /// Creates the error for a limit of `limit` bytes.
         public init(limit: Int) { self.limit = limit }
         public var errorDescription: String? {
             "This file is larger than \(ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file))."

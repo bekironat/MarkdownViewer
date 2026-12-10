@@ -1,12 +1,16 @@
 import Foundation
 
+/// What a piece of highlighted code is, which decides its colour.
 public enum TokenKind: Sendable, Hashable {
     case plain, keyword, type, string, number, comment, attribute, function, macro
     case preprocessor, property, variable, lifetime, inserted, deleted, meta, tag
 }
 
+/// A run of code that shares one ``TokenKind``.
 public struct HighlightSegment: Sendable, Equatable {
+    /// The code itself, newlines included.
     public var text: String
+    /// What the code is.
     public var kind: TokenKind
 }
 
@@ -14,6 +18,9 @@ public struct HighlightSegment: Sendable, Equatable {
 /// colour keywords, types, strings, numbers, comments, attributes and macros the way
 /// an editor would for the languages that show up in technical docs.
 public enum SyntaxHighlighter {
+    /// Splits `code` into coloured segments. `language` is a fence name such as `swift`, `py` or
+    /// `ts`; an unknown or missing language gives one plain segment. Joining the segments' text
+    /// always gives back `code`.
     public static func highlight(_ code: String, language: String?) -> [HighlightSegment] {
         guard let spec = LanguageSpec.spec(for: language) else {
             return [HighlightSegment(text: code, kind: .plain)]

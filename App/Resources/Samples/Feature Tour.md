@@ -18,12 +18,15 @@ A quick tour of everything **Markdown Viewer** renders natively — no web views
   - [Class and ER diagrams](#class-and-er-diagrams)
   - [Gantt chart](#gantt-chart)
   - [Mind map, timeline, journey and git graph](#mind-map-timeline-journey-and-git-graph)
+  - [Charts: quadrant, XY and sankey](#charts-quadrant-xy-and-sankey)
+  - [Block, architecture, C4 and requirement diagrams](#block-architecture-c4-and-requirement-diagrams)
 - [Lists, quotes and callouts](#lists-quotes-and-callouts)
 - [Links to the web](#links-to-the-web)
 - [HTML in Markdown](#html-in-markdown)
 - [Math and emoji](#math-and-emoji)
 - [Definitions and entities](#definitions)
 - [Wiki links, image sizes and more](#wiki-links-image-sizes-and-more)
+- [Admonitions, tabs and marks](#admonitions-tabs-and-marks)
 - [Footnotes](#footnotes)
 
 ---
@@ -252,6 +255,88 @@ gitGraph
     merge feature tag: "v1.1"
 ```
 
+### Charts: Quadrant, XY and Sankey
+
+```mermaid
+quadrantChart
+    title Reach and engagement
+    x-axis Low Reach --> High Reach
+    y-axis Low Engagement --> High Engagement
+    quadrant-1 Expand
+    quadrant-2 Promote
+    quadrant-3 Re-evaluate
+    quadrant-4 Improve
+    Campaign A: [0.3, 0.6]
+    Campaign B: [0.45, 0.23]
+    Campaign C: [0.57, 0.69]
+    Campaign D: [0.78, 0.34]
+```
+
+```mermaid
+xychart-beta
+    title "Monthly downloads"
+    x-axis [jan, feb, mar, apr, may, jun]
+    y-axis "Downloads" 0 --> 1200
+    bar [320, 410, 560, 720, 900, 1100]
+    line [320, 410, 560, 720, 900, 1100]
+```
+
+```mermaid
+sankey-beta
+Visitors,Readers,700
+Visitors,Bounced,300
+Readers,Subscribers,180
+Readers,Left,520
+Subscribers,Paid,60
+Subscribers,Free,120
+```
+
+### Block, Architecture, C4 and Requirement Diagrams
+
+```mermaid
+block-beta
+  columns 3
+  app["App"] api("API") db[("Database")]
+  cache(("Cache")):3
+  app --> api
+  api -- "SQL" --> db
+```
+
+```mermaid
+architecture-beta
+    group cloud(cloud)[Cloud]
+    service web(internet)[Web] in cloud
+    service server(server)[Server] in cloud
+    service db(database)[Database] in cloud
+    web:R --> L:server
+    server:R -- L:db
+```
+
+```mermaid
+C4Context
+  Person(reader, "Reader", "Opens Markdown files")
+  System_Boundary(app, "Markdown Viewer") {
+    System(viewer, "Reader", "Renders documents natively")
+    SystemDb(library, "Library", "Recent files and positions")
+  }
+  Rel(reader, viewer, "Reads with")
+  Rel(viewer, library, "Remembers in")
+```
+
+```mermaid
+requirementDiagram
+    requirement offline {
+    id: 1
+    text: Render without a network connection
+    risk: low
+    verifymethod: test
+    }
+    element renderer {
+    type: module
+    }
+    renderer - satisfies -> offline
+```
+
 ## Lists, Quotes and Callouts
 
 1. Ordered lists
@@ -344,7 +429,16 @@ $$
 \begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix}
 ```
 
-GitHub emoji shortcodes become emoji :sparkles: :rocket: :+1:. Long-press a formula to copy its LaTeX.
+Display formulas are typeset: fractions stack, roots and brackets grow, and big operators take their limits above and below.
+
+$$
+\begin{aligned}
+f(x) &= \int_{-\infty}^{\infty} \hat{f}(\xi)\, e^{2\pi i \xi x} \, d\xi \\
+|x| &= \begin{cases} x & x \ge 0 \\ -x & x < 0 \end{cases}
+\end{aligned}
+$$
+
+GitHub emoji shortcodes become emoji :sparkles: :rocket: :+1:. Long-press a formula to copy its LaTeX. To copy text that spans several blocks, choose Select Text from the AA menu.
 
 ## Definitions and Entities {#definitions}
 
@@ -368,6 +462,10 @@ All HTML named entities decode: &hearts; &frac34; &check; &rArr; &Sigma; &Counte
 
   ![Swift](https://github.com/swiftlang.png?size=80){width=40}
 
+- SVG images are drawn natively, gradients and text included:
+
+  ![Native SVG badge](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxODAiIGhlaWdodD0iNjAiIHZpZXdCb3g9IjAgMCAxODAgNjAiPjxkZWZzPjxsaW5lYXJHcmFkaWVudCBpZD0iZyIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNmMDUxMzgiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmOGExM2YiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB3aWR0aD0iMTgwIiBoZWlnaHQ9IjYwIiByeD0iMTIiIGZpbGw9InVybCgjZykiLz48Y2lyY2xlIGN4PSIzMCIgY3k9IjMwIiByPSIxNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjQiLz48cGF0aCBkPSJNMjQgMzAgbDUgNSBsOSAtMTAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48dGV4dCB4PSIxMDgiIHk9IjM3IiBmb250LWZhbWlseT0ic2Fucy1zZXJpZiIgZm9udC1zaXplPSIxOCIgZm9udC13ZWlnaHQ9ImJvbGQiIGZpbGw9IiNmZmYiIHRleHQtYW5jaG9yPSJtaWRkbGUiPk5hdGl2ZSBTVkc8L3RleHQ+PC9zdmc+)
+
 - Smart punctuation (Settings ▸ Text) turns "straight quotes", -- and ... into curly quotes, dashes and ellipses.
 - Code in C#, PHP, Dart, Lua, Haskell, Scala, Elixir, R, PowerShell, Zig, Julia, Perl, Groovy, GraphQL and Protocol Buffers is highlighted too:
 
@@ -375,6 +473,38 @@ All HTML named entities decode: &hearts; &frac34; &check; &rArr; &Sigma; &Counte
 public record Point(int X, int Y);   // C# record
 var origin = new Point(0, 0);
 ```
+
+## Admonitions, Tabs and Marks
+
+Text can be ==highlighted==, ++inserted++ or raised like 2^10^. Abbreviations are defined once at the end of the file; tap a dotted word such as MkDocs or HTML to see what it stands for.
+
+!!! tip "MkDocs admonitions"
+    `!!! type "Title"` followed by indented content. Types include note, tip, warning, danger, example and quote.
+
+??? example "A collapsible one"
+    `???` starts closed and `???+` starts open. Tap the title to toggle it.
+
+:::warning[Docusaurus style]
+`:::type[Title]` … `:::` works too, with no indenting needed.
+:::
+
+=== "Swift"
+    ```swift
+    print("Hello")
+    ```
+
+=== "Python"
+    ```python
+    print("Hello")
+    ```
+
+=== "Shell"
+    ```bash
+    echo Hello
+    ```
+
+*[HTML]: HyperText Markup Language
+*[MkDocs]: A static site generator for project documentation
 
 [^native]: Diagrams, tables and code are drawn with SwiftUI. Only links to web pages, PDFs and media use WebKit.
 [^order]: Definitions can sit anywhere in the file, in any order. Ones nothing refers to are left out, as on GitHub.

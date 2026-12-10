@@ -7,16 +7,22 @@ struct InlineParser: Sendable {
     let references: [String: LinkReference]
     /// Normalized labels of the document's footnote definitions; `[^x]` without one stays text.
     let footnotes: Set<String>
+    let abbreviations: Abbreviations
+    private let abbreviationMatcher: NSRegularExpression?
 
-    init(references: [String: LinkReference], footnotes: Set<String> = []) {
+    init(references: [String: LinkReference], footnotes: Set<String> = [], abbreviations: Abbreviations = Abbreviations()) {
         self.references = references
         self.footnotes = footnotes
+        self.abbreviations = abbreviations
+        abbreviationMatcher = abbreviations.matcher()
     }
 
     func parse(_ text: String) -> [MarkdownInline] {
         var state = State(chars: Array(text), references: references, footnotes: footnotes)
         state.run()
-        return state.finish()
+        let inlines = state.finish()
+        guard let abbreviationMatcher else { return inlines }
+        return abbreviations.mark(inlines, with: abbreviationMatcher)
     }
 
     /// Emphasis nested deeper than this stays literal, so hostile input can't build a tree
@@ -28,7 +34,7 @@ struct InlineParser: Sendable {
         var deepest = 0
         for inline in inlines {
             switch inline {
-            case .emphasis(let c), .strong(let c), .strikethrough(let c), .link(_, _, let c):
+            case .emphasis(let c), .strong(let c), .strikethrough(let c), .link(_, _, let c), .mark(_, let c):
                 deepest = max(deepest, 1 + nestingDepth(c))
             default: break
             }
@@ -92,7 +98,7 @@ struct InlineParser: Sendable {
                 switch c {
                 case "\\": handleBackslash()
                 case "`": handleBackticks()
-                case "*", "_", "~": handleDelimiterRun(c)
+                case "*", "_", "~", "=", "+", "^": handleDelimiterRun(c)
                 case "!":
                     if char(at: pos + 1) == "[" {
                         flushText()
@@ -225,8 +231,16 @@ struct InlineParser: Sendable {
             let start = pos
             var count = 0
             while char(at: pos) == c { count += 1; pos += 1 }
-            if c == "~", count > 2 {
-                pendingText += String(repeating: "~", count: count)
+            // `~`/`~~` strike through; `==` highlights, `++` marks inserted text, `^` raises.
+            // Other run lengths of these are plain text.
+            let valid = switch c {
+            case "~": count <= 2
+            case "=", "+": count == 2
+            case "^": count == 1
+            default: true
+            }
+            if !valid {
+                pendingText += String(repeating: c, count: count)
                 return
             }
             let before = char(at: start - 1)
@@ -612,7 +626,7 @@ struct InlineParser: Sendable {
                 var found: Int?
                 while openerIndex > limit {
                     if case .delimiter(let opener) = nodes[openerIndex], opener.char == closer.char, opener.canOpen {
-                        if closer.char == "~" {
+                        if closer.char != "*", closer.char != "_" {
                             if opener.count == closer.count { found = openerIndex; break }
                         } else {
                             let oddMatch = (opener.canClose || closer.canOpen)
@@ -629,6 +643,12 @@ struct InlineParser: Sendable {
                     continue
                 }
                 let inner = Self.mergeText(nodes[(oi + 1)..<closerIndex].map(Self.toInline))
+                // Pandoc's rule: a superscript holds no spaces, so `2^10 and 3^4` stays text.
+                if closer.char == "^", inner.isEmpty || inner.plainText.contains(where: \.isWhitespace) {
+                    openersBottom[kind] = closerIndex - 1
+                    closerIndex += 1
+                    continue
+                }
                 if InlineParser.nestingDepth(inner) >= InlineParser.maxNesting {
                     floor = max(floor, oi)
                     closerIndex += 1
@@ -639,6 +659,9 @@ struct InlineParser: Sendable {
                 if closer.char == "~" {
                     use = closer.count
                     wrap = { .strikethrough($0) }
+                } else if let mark = Self.mark(for: closer.char) {
+                    use = closer.count
+                    wrap = { .mark(mark, $0) }
                 } else if opener.count >= 2 && closer.count >= 2 {
                     use = 2
                     wrap = { .strong($0) }
@@ -661,8 +684,17 @@ struct InlineParser: Sendable {
         }
 
         private static func delimiterKind(_ d: Delimiter) -> Int {
-            let char = d.char == "*" ? 0 : d.char == "_" ? 1 : 2
+            let char = ["*", "_", "~", "=", "+", "^"].firstIndex(of: d.char) ?? 0
             return char * 6 + (d.canOpen ? 3 : 0) + d.originalCount % 3
+        }
+
+        private static func mark(for char: Character) -> InlineMark? {
+            switch char {
+            case "=": .highlight
+            case "+": .inserted
+            case "^": .superscript
+            default: nil
+            }
         }
 
         static func toInline(_ node: Node) -> MarkdownInline {

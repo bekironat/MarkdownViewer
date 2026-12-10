@@ -1,6 +1,7 @@
 import MarkdownCore
 import SwiftUI
 
+/// Draws one Markdown block, using the custom renderers and theme in the environment.
 public struct BlockView: View {
     let block: MarkdownBlock
     var depth = 0
@@ -11,6 +12,7 @@ public struct BlockView: View {
     @Environment(\.markdownRenderers) private var renderers
     @Environment(\.markdownTheme) private var theme
 
+    /// Draws `block`. `depth` is how deeply it is nested in lists and quotes.
     public init(block: MarkdownBlock, depth: Int = 0) {
         self.block = block
         self.depth = depth
@@ -31,6 +33,7 @@ public struct BlockView: View {
             }
         }
         .tint(optional: depth == 0 ? theme.accentColor : nil)
+        .modifier(AbbreviationPopoverIfNeeded(enabled: depth == 0 && block.hasAbbreviations))
     }
 
     @ViewBuilder private var builtIn: some View {
@@ -81,6 +84,10 @@ public struct BlockView: View {
             DetailsView(summary: summary, blocks: blocks, isOpen: isOpen, depth: depth)
         case .definitionList(let items):
             DefinitionListView(items: items, depth: depth)
+        case .admonition(let note):
+            AdmonitionView(note: note, depth: depth)
+        case .tabs(let tabs, let selected):
+            TabsView(tabs: tabs, selected: selected, depth: depth)
         }
     }
 
@@ -208,15 +215,7 @@ struct QuoteView: View {
         return theme.calloutColor(callout)
     }
 
-    private func icon(_ callout: Callout) -> String {
-        switch callout {
-        case .note: "info.circle"
-        case .tip: "lightbulb"
-        case .important: "exclamationmark.bubble"
-        case .warning: "exclamationmark.triangle"
-        case .caution: "exclamationmark.octagon"
-        }
-    }
+    private func icon(_ callout: Callout) -> String { callout.symbolName }
 }
 
 struct ListBlockView: View {
@@ -346,19 +345,32 @@ struct MathBlockView: View {
         .accessibilityLabel(LaTeXText.plainText(latex))
     }
 
-    private var formulaText: some View {
-        Text(formula)
-            .multilineTextAlignment(.center)
-            .lineSpacing(6)
-            .fixedSize()
-            .padding(.vertical, 10)
-            .padding(.horizontal, 4)
+    @ViewBuilder private var formulaText: some View {
+        if latex.count > Self.maxTypesetLength {
+            // Very long formulas stay readable text rather than thousands of drawn pieces.
+            Text(InlineRenderer.math(latex, style: InlineStyle(textStyle: .title3, theme: theme)))
+                .multilineTextAlignment(.center)
+                .fixedSize()
+                .padding(.vertical, 10)
+        } else {
+            typeset
+        }
     }
 
-    private var formula: AttributedString {
-        var text = InlineRenderer.math(latex, style: InlineStyle(textStyle: .title3, theme: theme))
-        if !context.searchTerm.isEmpty { InlineRenderer.highlight(context.searchTerm, in: &text) }
-        return text
+    static let maxTypesetLength = 5_000
+
+    private var typeset: some View {
+        MathFormulaView(node: MathParser.parse(latex))
+            .padding(.vertical, 8)
+            .padding(.horizontal, 6)
+            .background(isMatch ? RoundedRectangle(cornerRadius: 6).fill(theme.searchHighlight.opacity(0.5)) : nil)
+            .padding(.vertical, 2)
+    }
+
+    /// The formula's readable text contains the search term.
+    private var isMatch: Bool {
+        !context.searchTerm.isEmpty
+            && LaTeXText.plainText(latex).range(of: context.searchTerm, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     }
 }
 
@@ -424,5 +436,14 @@ extension View {
     /// `tint` only when a color is given, so the app's own tint applies otherwise.
     @ViewBuilder func tint(optional color: Color?) -> some View {
         if let color { tint(color) } else { self }
+    }
+}
+
+/// Adds abbreviation popovers only to blocks that have abbreviations.
+private struct AbbreviationPopoverIfNeeded: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled { content.modifier(AbbreviationPopovers()) } else { content }
     }
 }

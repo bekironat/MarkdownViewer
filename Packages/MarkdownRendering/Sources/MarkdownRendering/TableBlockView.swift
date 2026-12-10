@@ -136,6 +136,7 @@ struct TableBlockView: View {
 
 extension DynamicTypeSize {
     #if canImport(UIKit)
+    /// The UIKit size category for this Dynamic Type size.
     public var contentSizeCategory: UIContentSizeCategory {
         switch self {
         case .xSmall: .extraSmall

@@ -5,16 +5,21 @@ import Foundation
 /// Measures and word-wraps diagram labels with the system UI font, so the layout
 /// matches what SwiftUI draws with `.system(size:)`.
 public struct TextMeasurer: Sendable {
+    /// The font size labels are measured at.
     public let fontSize: CGFloat
+    /// Labels wider than this wrap.
     public let maxLineWidth: CGFloat
 
+    /// Creates a measurer for labels at `fontSize` that wrap at `maxLineWidth`.
     public init(fontSize: CGFloat = 14, maxLineWidth: CGFloat = 200) {
         self.fontSize = fontSize
         self.maxLineWidth = maxLineWidth
     }
 
+    /// The height of one line of a label.
     public var lineHeight: CGFloat { (fontSize * 1.25).rounded(.up) }
 
+    /// The width of `text` on one line.
     public func width(of text: String) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let font = CTFontCreateUIFontForLanguage(.system, fontSize, nil)
@@ -44,6 +49,7 @@ public struct TextMeasurer: Sendable {
         return lines
     }
 
+    /// The size of a label made of `lines`.
     public func size(of lines: [String]) -> CGSize {
         guard !(lines.count == 1 && lines[0].isEmpty) else { return .zero }
         let w = lines.map(width(of:)).max() ?? 0

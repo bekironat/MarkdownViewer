@@ -42,6 +42,7 @@ public struct StreamingMarkdownView: View {
     var spacing: CGFloat?
     @State private var stream: MarkdownStream
 
+    /// Shows `text`, which may still be arriving. `spacing` overrides the theme's `blockSpacing`.
     public init(text: String, options: MarkdownParser.Options = [], spacing: CGFloat? = nil) {
         self.text = text
         self.options = options

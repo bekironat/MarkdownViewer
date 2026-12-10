@@ -4,8 +4,10 @@ import Foundation
 /// how to turn a hosting site's page URL into the raw file, and how links inside a
 /// remote document resolve.
 public enum RemoteMarkdown {
+    /// File extensions treated as Markdown.
     public static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mkdn", "mdwn", "mdx"]
 
+    /// Whether `url` is an http(s) address rather than a local file.
     public static func isRemote(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
         return scheme == "http" || scheme == "https"

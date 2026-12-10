@@ -11,6 +11,7 @@ public enum MarkdownParser {
     /// The deepest nesting of quotes, lists, details and HTML containers a document keeps.
     public static let maxBlockNesting = 24
 
+    /// Optional parsing behaviour.
     public struct Options: OptionSet, Sendable {
         public let rawValue: Int
         public init(rawValue: Int) { self.rawValue = rawValue }
@@ -18,6 +19,10 @@ public enum MarkdownParser {
         public static let smartPunctuation = Options(rawValue: 1)
     }
 
+    /// Parses `source` into a document.
+    ///
+    /// Parsing never fails: anything that isn't valid Markdown is shown as text. Hostile input
+    /// is bounded (nesting depth, link and diagram sizes), so this is safe to run on untrusted text.
     public static func parse(_ source: String, options: Options = []) -> MarkdownDocument {
         var document = parse(source)
         if options.contains(.smartPunctuation) {
@@ -31,12 +36,14 @@ public enum MarkdownParser {
         return document
     }
 
+    /// Parses `source` with no options.
     public static func parse(_ source: String) -> MarkdownDocument {
         var lines = normalizeLines(source)
         let frontMatter = FrontMatter.extract(from: &lines)
         var blockParser = BlockParser()
         let raw = blockParser.parseBlocks(lines[...])
-        let inlineParser = InlineParser(references: blockParser.references, footnotes: Set(blockParser.footnotes.keys))
+        let inlineParser = InlineParser(references: blockParser.references, footnotes: Set(blockParser.footnotes.keys),
+                                        abbreviations: blockParser.abbreviations)
         var slugger = Slugger()
         var converter = BlockConverter(inlineParser: inlineParser)
         var blocks: [MarkdownBlock] = []
@@ -152,6 +159,14 @@ public enum MarkdownParser {
                 collectInlineAnchors(item.term, index: index, anchors: &anchors)
                 for b in item.definitions.joined() { collectAnchors(in: b, index: index, anchors: &anchors, outline: &outline) }
             }
+        case .admonition(let note):
+            collectInlineAnchors(note.title, index: index, anchors: &anchors)
+            for b in note.blocks { collectAnchors(in: b, index: index, anchors: &anchors, outline: &outline) }
+        case .tabs(let tabs, _):
+            for tab in tabs {
+                collectInlineAnchors(tab.title, index: index, anchors: &anchors)
+                for b in tab.blocks { collectAnchors(in: b, index: index, anchors: &anchors, outline: &outline) }
+            }
         case .table, .codeBlock, .thematicBreak, .frontMatter, .footnote:
             break
         }
@@ -161,7 +176,7 @@ public enum MarkdownParser {
         for inline in inlines {
             switch inline {
             case .anchor(let name): if anchors[name] == nil { anchors[name] = index }
-            case .emphasis(let c), .strong(let c), .strikethrough(let c), .link(_, _, let c):
+            case .emphasis(let c), .strong(let c), .strikethrough(let c), .link(_, _, let c), .mark(_, let c):
                 collectInlineAnchors(c, index: index, anchors: &anchors)
             default: break
             }
@@ -182,6 +197,9 @@ indirect enum RawBlock: Sendable {
     case html(String)
     /// Terms, each with zero or more definitions.
     case definitionList([(term: String, definitions: [[RawBlock]])])
+    /// `title` nil means the default title (the kind, capitalized); empty means none.
+    case admonition(kind: String, title: String?, collapsible: Bool, isOpen: Bool, blocks: [RawBlock])
+    case tabs([(title: String, blocks: [RawBlock])], selected: Int)
 }
 
 // MARK: - Front matter
@@ -259,6 +277,7 @@ struct FootnoteNumbering {
             case .emphasis(let c): out.append(.emphasis(number(c, blockIndex: blockIndex)))
             case .strong(let c): out.append(.strong(number(c, blockIndex: blockIndex)))
             case .strikethrough(let c): out.append(.strikethrough(number(c, blockIndex: blockIndex)))
+            case .mark(let kind, let c): out.append(.mark(kind, number(c, blockIndex: blockIndex)))
             case .link(let destination, let title, let c):
                 out.append(.link(destination: destination, title: title, content: number(c, blockIndex: blockIndex)))
             default: out.append(inline)
@@ -279,6 +298,8 @@ struct BlockParser {
     var references: [String: LinkReference] = [:]
     /// Normalized footnote label → its definition's blocks (the first definition wins).
     var footnotes: [String: [RawBlock]] = [:]
+    /// `*[word]: expansion` definitions.
+    var abbreviations = Abbreviations()
     /// How many quotes, list items and footnotes enclose the lines being parsed.
     private var depth = 0
     /// When set, the line each top-level block starts on (parallel to the returned blocks).
@@ -361,6 +382,11 @@ struct BlockParser {
                 continue
             }
 
+            if paragraph.isEmpty, trimmed.hasPrefix("*["), abbreviations.define(from: trimmed) {
+                i += 1
+                continue
+            }
+
             if let fence = Fence(trimmed) {
                 flush(&blocks, &paragraph, &self)
                 i += 1
@@ -379,6 +405,51 @@ struct BlockParser {
                 flush(&blocks, &paragraph, &self)
                 blocks.append(.code(language: "math", code: latex))
                 i = next
+                continue
+            }
+
+            // Only with indented content below, so `!!! Wow` in prose stays text.
+            if trimmed.hasPrefix("!!!") || trimmed.hasPrefix("???"), let opener = Self.mkdocsAdmonition(trimmed),
+               var bodyEnd = Optional(i + 1), case let content = Self.indentedBody(lines, from: &bodyEnd), !content.isEmpty {
+                flush(&blocks, &paragraph, &self)
+                i = bodyEnd
+                let body = parseNested(content[...])
+                blocks.append(.admonition(kind: opener.kind, title: opener.title, collapsible: opener.collapsible,
+                                          isOpen: opener.isOpen, blocks: body))
+                continue
+            }
+
+            if trimmed.hasPrefix("==="), let tab = Self.mkdocsTab(trimmed),
+               var bodyEnd = Optional(i + 1), case let content = Self.indentedBody(lines, from: &bodyEnd), !content.isEmpty {
+                flush(&blocks, &paragraph, &self)
+                i = bodyEnd
+                let body = parseNested(content[...])
+                // Consecutive `===` sections are one set of tabs.
+                var tabs: [(title: String, blocks: [RawBlock])] = []
+                var selected = 0
+                if case .tabs? = blocks.last, case .tabs(let existing, let current) = blocks.removeLast() {
+                    tabs = existing
+                    selected = current
+                }
+                if tab.selected { selected = tabs.count }
+                tabs.append((tab.title, body))
+                blocks.append(.tabs(tabs, selected: selected))
+                continue
+            }
+
+            if trimmed.hasPrefix(":::"), let opener = Self.docusaurusAdmonition(trimmed) {
+                flush(&blocks, &paragraph, &self)
+                i += 1
+                var body: [String] = []
+                let closer = String(repeating: ":", count: opener.colons)
+                while i < lines.endIndex {
+                    let l = lines[i]
+                    i += 1
+                    if l.trimmingCharacters(in: .whitespaces) == closer { break }
+                    body.append(String(l.droppingLeadingSpaces(min(indent, l.leadingSpaces))))
+                }
+                blocks.append(.admonition(kind: opener.kind, title: opener.title, collapsible: false, isOpen: true,
+                                          blocks: parseNested(body[...])))
                 continue
             }
 
@@ -525,6 +596,82 @@ struct BlockParser {
         flush(&blocks, &paragraph, &self)
         if recording, topLevelStarts!.count < blocks.count { topLevelStarts!.append(paragraphStart) }
         return blocks
+    }
+
+    // MARK: Admonitions and tabs
+
+    /// `!!! note`, `!!! warning "Title"`, `??? tip` (collapsed) or `???+ tip` (expanded), as in
+    /// MkDocs Material. Words between the type and the title (`inline end`) are ignored.
+    static func mkdocsAdmonition(_ trimmed: Substring) -> (kind: String, title: String?, collapsible: Bool, isOpen: Bool)? {
+        let collapsible = trimmed.hasPrefix("???")
+        var rest = trimmed.dropFirst(3)
+        var isOpen = !collapsible
+        if collapsible, rest.first == "+" { isOpen = true; rest = rest.dropFirst() }
+        guard let first = rest.first, first == " " || first == "\t" else { return nil }
+        rest = rest.drop(while: { $0 == " " || $0 == "\t" })
+        let kind = rest.prefix(while: { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })
+        guard let initial = kind.first, initial.isLetter, kind.count <= 40 else { return nil }
+        rest = rest.dropFirst(kind.count)
+        var title: String?
+        if let open = rest.firstIndex(of: "\"") {
+            guard let close = rest.lastIndex(of: "\""), close > open,
+                  rest[rest.index(after: close)...].allSatisfy(\.isWhitespace) else { return nil }
+            title = String(rest[rest.index(after: open)..<close])
+            rest = rest[..<open]
+        }
+        guard rest.allSatisfy({ $0.isWhitespace || $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
+        return (kind.lowercased(), title, collapsible, isOpen)
+    }
+
+    /// `=== "Title"` (or `===+` for the tab shown first), as in MkDocs Material.
+    static func mkdocsTab(_ trimmed: Substring) -> (title: String, selected: Bool)? {
+        var rest = trimmed.dropFirst(3)
+        let selected = rest.first == "+"
+        if selected { rest = rest.dropFirst() }
+        guard let first = rest.first, first == " " || first == "\t" else { return nil }
+        let quoted = rest.trimmingCharacters(in: .whitespaces)
+        guard quoted.count >= 2, quoted.hasPrefix("\""), quoted.hasSuffix("\"") else { return nil }
+        return (String(quoted.dropFirst().dropLast()), selected)
+    }
+
+    /// `:::note`, `:::tip Title` or `:::warning[Title]` (Docusaurus), closed by a line of the same
+    /// number of colons.
+    static func docusaurusAdmonition(_ trimmed: Substring) -> (colons: Int, kind: String, title: String?)? {
+        let colons = trimmed.prefix(while: { $0 == ":" }).count
+        var rest = trimmed.dropFirst(colons).drop(while: { $0 == " " })
+        let kind = rest.prefix(while: { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })
+        guard let initial = kind.first, initial.isLetter, kind.count <= 40 else { return nil }
+        rest = rest.dropFirst(kind.count)
+        var title: String?
+        if rest.first == "[" {
+            guard let close = rest.lastIndex(of: "]") else { return nil }
+            title = String(rest[rest.index(after: rest.startIndex)..<close])
+            rest = rest[rest.index(after: close)...]
+        } else if let first = rest.first {
+            guard first == " " || first == "\t" else { return nil }
+            let text = rest.trimmingCharacters(in: .whitespaces)
+            rest = ""
+            if !text.isEmpty { title = text }
+        }
+        guard rest.allSatisfy(\.isWhitespace) else { return nil }
+        return (colons, kind.lowercased(), title)
+    }
+
+    /// Lines indented by four spaces (blank lines included while indented lines follow), with
+    /// the indent removed. Leaves `i` on the first line after them.
+    static func indentedBody(_ lines: ArraySlice<String>, from i: inout Int) -> [String] {
+        var body: [String] = []
+        var end = i
+        var k = i
+        while k < lines.endIndex, lines[k].isBlankLine || lines[k].leadingSpaces >= 4 {
+            if !lines[k].isBlankLine { end = k + 1 }
+            k += 1
+        }
+        while i < end {
+            body.append(String(lines[i].droppingLeadingSpaces(min(4, lines[i].leadingSpaces))))
+            i += 1
+        }
+        return body
     }
 
     // MARK: Definition lists
