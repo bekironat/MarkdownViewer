@@ -7,6 +7,7 @@ import AppKit
 #endif
 
 struct TableBlockView: View {
+    @Environment(\.markdownTheme) private var theme
     let table: MarkdownTable
     @Environment(\.renderContext) private var context
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -24,20 +25,20 @@ struct TableBlockView: View {
                         cellView(cell, column: column, width: widths[column], header: true)
                     }
                 }
-                .background(Color.tableHeader)
+                .background(theme.tableHeaderBackground)
                 ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIndex, row in
-                    Rectangle().fill(Color.hairline).frame(height: 1).gridCellUnsizedAxes(.horizontal)
+                    Rectangle().fill(theme.ruleColor).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                     GridRow {
                         ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
                             cellView(cell, column: column, width: widths[column], header: false)
                         }
                     }
-                    .background(rowIndex % 2 == 1 ? Color.tableStripe : Color.clear)
+                    .background(rowIndex % 2 == 1 ? theme.tableStripe : Color.clear)
                 }
             }
             // Take the ideal height so `maxHeight: .infinity` cells stretch to their row, not beyond it.
             .fixedSize(horizontal: false, vertical: true)
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.hairline))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.ruleColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .padding(1)
         }
@@ -69,7 +70,7 @@ struct TableBlockView: View {
 
     private func cellView(_ cell: [MarkdownInline], column: Int, width: CGFloat, header: Bool) -> some View {
         let style = InlineStyle(textStyle: .subheadline, weight: header ? .semibold : .regular)
-        return Text(InlineRenderer.render(cell, style: style, searchTerm: context.searchTerm))
+        return Text(InlineRenderer.render(cell, style: style, theme: theme, searchTerm: context.searchTerm))
             .multilineTextAlignment(textAlignment(column))
             .fixedSize(horizontal: false, vertical: true)
             .frame(width: width, alignment: frameAlignment(column))
@@ -78,7 +79,7 @@ struct TableBlockView: View {
             .frame(maxHeight: .infinity, alignment: .top)
             .overlay(alignment: .trailing) {
                 if column < table.header.count - 1 {
-                    Rectangle().fill(Color.hairline.opacity(0.6)).frame(width: 1)
+                    Rectangle().fill(theme.ruleColor.opacity(0.6)).frame(width: 1)
                 }
             }
     }

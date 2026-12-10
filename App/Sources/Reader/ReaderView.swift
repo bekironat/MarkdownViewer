@@ -105,7 +105,7 @@ struct ReaderView: View {
     private var documentScroll: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: settings.readingFont.theme.blockSpacing) {
                     ForEach(Array(model.document.blocks.enumerated()), id: \.offset) { index, block in
                         BlockView(block: block)
                             .id(index)
@@ -132,6 +132,7 @@ struct ReaderView: View {
                 wrapCode: settings.wrapCode,
                 showLineNumbers: settings.showLineNumbers))
             .dynamicTypeSize(settings.dynamicTypeSize)
+            .markdownTheme(settings.readingFont.theme)
             .onChange(of: scrollRequest) { _, request in
                 guard let request else { return }
                 if request.animated {

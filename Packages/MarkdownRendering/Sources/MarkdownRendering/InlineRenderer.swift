@@ -37,15 +37,20 @@ struct InlineStyle {
     var superscript = false
     var subscriptText = false
     var highlight = false
+    /// Overrides the theme's body design (headings use the heading design).
+    var design: Font.Design?
+    var theme = MarkdownTheme.default
 }
 
 enum InlineRenderer {
-    static func render(_ inlines: [MarkdownInline], style: InlineStyle = InlineStyle(), searchTerm: String = "") -> AttributedString {
+    static func render(_ inlines: [MarkdownInline], style: InlineStyle = InlineStyle(), theme: MarkdownTheme = .default,
+                       searchTerm: String = "") -> AttributedString {
         var output = AttributedString()
         var current = style
+        current.theme = theme
         var htmlStack: [(tag: String, saved: InlineStyle)] = []
         append(inlines, style: &current, htmlStack: &htmlStack, into: &output)
-        if !searchTerm.isEmpty { highlight(searchTerm, in: &output) }
+        if !searchTerm.isEmpty { highlight(searchTerm, in: &output, color: theme.searchHighlight) }
         return output
     }
 
@@ -131,11 +136,12 @@ enum InlineRenderer {
     private static func leaf(_ text: String, _ style: InlineStyle) -> AttributedString {
         var a = AttributedString(text)
         let textStyle = style.code ? smaller(style.textStyle) : style.textStyle
-        var font = Font.system(textStyle, design: style.code ? .monospaced : .default).weight(style.weight)
+        let design = style.code ? style.theme.codeFontDesign : (style.design ?? style.theme.bodyFontDesign)
+        var font = Font.system(textStyle, design: design).weight(style.weight)
         if style.italic { font = font.italic() }
         a.font = font
-        if style.code { a.backgroundColor = .inlineCodeBackground }
-        if style.highlight { a.backgroundColor = .searchHighlight }
+        if style.code { a.backgroundColor = style.theme.inlineCodeBackground }
+        if style.highlight { a.backgroundColor = style.theme.searchHighlight }
         if style.strike { a.strikethroughStyle = .single }
         if style.underline { a.underlineStyle = .single }
         if let color = style.color { a.foregroundColor = color }
@@ -171,10 +177,10 @@ enum InlineRenderer {
         }
     }
 
-    static func highlight(_ term: String, in string: inout AttributedString) {
+    static func highlight(_ term: String, in string: inout AttributedString, color: Color = .searchHighlight) {
         var searchRange = string.startIndex..<string.endIndex
         while let found = string[searchRange].range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) {
-            string[found].backgroundColor = .searchHighlight
+            string[found].backgroundColor = color
             searchRange = found.upperBound..<string.endIndex
         }
     }

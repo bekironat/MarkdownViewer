@@ -57,6 +57,7 @@ final class DiagramCache {
 }
 
 struct MermaidBlockView: View {
+    @Environment(\.markdownTheme) private var theme
     let source: String
     @State private var showSource = false
     @State private var fullScreen = false
@@ -65,7 +66,7 @@ struct MermaidBlockView: View {
         let layout = DiagramCache.shared.layout(for: source)
         VStack(alignment: .leading, spacing: 0) {
             header(layout)
-            Rectangle().fill(Color.hairline.opacity(0.6)).frame(height: 1)
+            Rectangle().fill(theme.ruleColor.opacity(0.6)).frame(height: 1)
             Group {
                 if showSource {
                     ScrollView(.horizontal) {
@@ -80,8 +81,8 @@ struct MermaidBlockView: View {
                 }
             }
         }
-        .background(Color.codeBackground.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.hairline.opacity(0.5)))
+        .background(theme.codeBackground.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.ruleColor.opacity(0.5)))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         #if os(iOS)
         .fullScreenCover(isPresented: $fullScreen) {
@@ -116,7 +117,7 @@ struct MermaidBlockView: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(Color.codeHeader)
+        .background(theme.codeHeaderBackground)
     }
 
     @ViewBuilder

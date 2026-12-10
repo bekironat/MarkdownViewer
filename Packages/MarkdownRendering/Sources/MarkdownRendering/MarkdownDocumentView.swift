@@ -7,15 +7,17 @@ import SwiftUI
 /// (see `MarkdownStream`) only blocks that changed are drawn again.
 public struct MarkdownDocumentView: View {
     let document: MarkdownDocument
-    var spacing: CGFloat
+    var spacing: CGFloat?
+    @Environment(\.markdownTheme) private var theme
 
-    public init(_ document: MarkdownDocument, spacing: CGFloat = 14) {
+    /// `spacing` overrides the theme's `blockSpacing`.
+    public init(_ document: MarkdownDocument, spacing: CGFloat? = nil) {
         self.document = document
         self.spacing = spacing
     }
 
     public var body: some View {
-        LazyVStack(alignment: .leading, spacing: spacing) {
+        LazyVStack(alignment: .leading, spacing: spacing ?? theme.blockSpacing) {
             ForEach(Array(document.blocks.enumerated()), id: \.offset) { index, block in
                 StableBlock(block: block)
                     .equatable()
@@ -37,10 +39,10 @@ public struct MarkdownDocumentView: View {
 public struct StreamingMarkdownView: View {
     let text: String
     let options: MarkdownParser.Options
-    var spacing: CGFloat
+    var spacing: CGFloat?
     @State private var stream: MarkdownStream
 
-    public init(text: String, options: MarkdownParser.Options = [], spacing: CGFloat = 14) {
+    public init(text: String, options: MarkdownParser.Options = [], spacing: CGFloat? = nil) {
         self.text = text
         self.options = options
         self.spacing = spacing

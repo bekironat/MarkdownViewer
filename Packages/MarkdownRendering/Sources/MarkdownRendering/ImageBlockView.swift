@@ -32,6 +32,7 @@ struct ImageRow: View {
 }
 
 struct ImageBlockView: View {
+    @Environment(\.markdownTheme) private var theme
     let source: String
     let alt: String
     var width: Double?
@@ -82,8 +83,8 @@ struct ImageBlockView: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.hairline.opacity(0.6)))
+            .background(theme.codeBackground, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(theme.ruleColor.opacity(0.6)))
     }
 
     private func load() async {
@@ -289,6 +290,7 @@ struct FlowLayout: Layout {
 
 /// `<details>`: the summary toggles the content. Opens on its own when the search term is inside.
 struct DetailsView: View {
+    @Environment(\.markdownTheme) private var theme
     let summary: [MarkdownInline]
     let blocks: [MarkdownBlock]
     let depth: Int
@@ -318,7 +320,7 @@ struct DetailsView: View {
                         .font(.footnote.weight(.bold))
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(showsContent ? 90 : 0))
-                    Text(InlineRenderer.render(summary, style: InlineStyle(weight: .semibold), searchTerm: context.searchTerm))
+                    Text(InlineRenderer.render(summary, style: InlineStyle(weight: .semibold), theme: theme, searchTerm: context.searchTerm))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -330,14 +332,14 @@ struct DetailsView: View {
             .accessibilityHint(showsContent ? "Collapses the section" : "Expands the section")
 
             if showsContent {
-                Rectangle().fill(Color.hairline.opacity(0.6)).frame(height: 1)
+                Rectangle().fill(theme.ruleColor.opacity(0.6)).frame(height: 1)
                 BlockStack(blocks: blocks, depth: depth + 1, spacing: 10)
                     .padding(14)
                     .transition(.opacity)
             }
         }
-        .background(Color.codeBackground.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.hairline.opacity(0.7)))
+        .background(theme.codeBackground.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.ruleColor.opacity(0.7)))
         .fixedSize(horizontal: false, vertical: true)
     }
 }

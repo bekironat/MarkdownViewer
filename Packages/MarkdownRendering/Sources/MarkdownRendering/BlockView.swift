@@ -9,6 +9,7 @@ public struct BlockView: View {
     @Environment(\.blockAlignment) private var alignment
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.markdownRenderers) private var renderers
+    @Environment(\.markdownTheme) private var theme
 
     public init(block: MarkdownBlock, depth: Int = 0) {
         self.block = block
@@ -22,11 +23,14 @@ public struct BlockView: View {
     }
 
     public var body: some View {
-        if usesCustomRenderers, !renderers.isEmpty, let custom = renderers.view(for: block) {
-            custom
-        } else {
-            builtIn
+        Group {
+            if usesCustomRenderers, !renderers.isEmpty, let custom = renderers.view(for: block) {
+                custom
+            } else {
+                builtIn
+            }
         }
+        .tint(optional: depth == 0 ? theme.accentColor : nil)
     }
 
     @ViewBuilder private var builtIn: some View {
@@ -37,8 +41,9 @@ public struct BlockView: View {
             if let images = Self.standaloneImages(inlines, colorScheme: colorScheme) {
                 if !images.isEmpty { ImageRow(images: images) }
             } else if block.hasVisibleContent {
-                Text(InlineRenderer.render(inlines, searchTerm: context.searchTerm))
-                    .lineSpacing(3)
+                Text(InlineRenderer.render(inlines, theme: theme, searchTerm: context.searchTerm))
+                    .lineSpacing(theme.lineSpacing)
+                    .foregroundStyle(optional: theme.textColor)
                     .multilineTextAlignment(alignment.textAlignment)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
@@ -59,7 +64,7 @@ public struct BlockView: View {
             TableBlockView(table: table)
         case .thematicBreak:
             Rectangle()
-                .fill(Color.hairline)
+                .fill(theme.ruleColor)
                 .frame(height: 1)
                 .padding(.vertical, 8)
         case .html(let html):
@@ -126,6 +131,7 @@ struct BlockStack: View {
 }
 
 struct HeadingView: View {
+    @Environment(\.markdownTheme) private var theme
     let level: Int
     let content: [MarkdownInline]
     @Environment(\.renderContext) private var context
@@ -133,14 +139,15 @@ struct HeadingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(InlineRenderer.render(content, style: InlineStyle(textStyle: textStyle, weight: weight), searchTerm: context.searchTerm))
-                .foregroundStyle(level >= 5 ? .secondary : .primary)
+            Text(InlineRenderer.render(content, style: InlineStyle(textStyle: textStyle, weight: weight, design: theme.headingFontDesign),
+                                       theme: theme, searchTerm: context.searchTerm))
+                .foregroundStyle(headingColor)
                 .multilineTextAlignment(alignment.textAlignment)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
                 .accessibilityAddTraits(.isHeader)
-            if level <= 2 {
-                Rectangle().fill(Color.hairline).frame(height: 1)
+            if level <= 2, theme.headingRules {
+                Rectangle().fill(theme.ruleColor).frame(height: 1)
             }
         }
         .padding(.top, level <= 2 ? 14 : 8)
@@ -157,9 +164,15 @@ struct HeadingView: View {
     }
 
     private var weight: Font.Weight { level <= 2 ? .bold : .semibold }
+
+    private var headingColor: AnyShapeStyle {
+        if let color = theme.headingColor { return AnyShapeStyle(level >= 5 ? color.opacity(0.75) : color) }
+        return level >= 5 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+    }
 }
 
 struct QuoteView: View {
+    @Environment(\.markdownTheme) private var theme
     let blocks: [MarkdownBlock]
     let callout: Callout?
     let depth: Int
@@ -191,14 +204,8 @@ struct QuoteView: View {
     }
 
     private var tint: Color {
-        switch callout {
-        case .note: .blue
-        case .tip: .green
-        case .important: .purple
-        case .warning: .orange
-        case .caution: .red
-        case nil: .secondary
-        }
+        guard let callout else { return theme.quoteBarColor ?? .secondary }
+        return theme.calloutColor(callout)
     }
 
     private func icon(_ callout: Callout) -> String {
@@ -284,6 +291,7 @@ struct FrontMatterView: View {
 
 /// One footnote at the end of the document. The first one starts the "Footnotes" section.
 struct FootnoteView: View {
+    @Environment(\.markdownTheme) private var theme
     let note: Footnote
     let depth: Int
 
@@ -291,7 +299,7 @@ struct FootnoteView: View {
         VStack(alignment: .leading, spacing: 10) {
             if note.number == 1 {
                 VStack(alignment: .leading, spacing: 8) {
-                    Rectangle().fill(Color.hairline).frame(height: 1)
+                    Rectangle().fill(theme.ruleColor).frame(height: 1)
                     Text("Footnotes")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -320,6 +328,7 @@ struct FootnoteView: View {
 /// Display math (`$$ … $$`, ```` ```math ````): the formula centered on its own, scrolling sideways
 /// when it's wider than the page. Long-press copies the LaTeX.
 struct MathBlockView: View {
+    @Environment(\.markdownTheme) private var theme
     let latex: String
     @Environment(\.renderContext) private var context
 
@@ -347,7 +356,7 @@ struct MathBlockView: View {
     }
 
     private var formula: AttributedString {
-        var text = InlineRenderer.math(latex, style: InlineStyle(textStyle: .title3))
+        var text = InlineRenderer.math(latex, style: InlineStyle(textStyle: .title3, theme: theme))
         if !context.searchTerm.isEmpty { InlineRenderer.highlight(context.searchTerm, in: &text) }
         return text
     }
@@ -382,6 +391,7 @@ struct HTMLBlockView: View {
 
 /// Terms in bold, each definition indented below its term.
 struct DefinitionListView: View {
+    @Environment(\.markdownTheme) private var theme
     let items: [DefinitionItem]
     var depth = 0
     @Environment(\.renderContext) private var context
@@ -391,7 +401,7 @@ struct DefinitionListView: View {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 if !item.term.isEmpty {
                     Text(InlineRenderer.render(item.term, style: InlineStyle(weight: .semibold),
-                                               searchTerm: context.searchTerm))
+                                               theme: theme, searchTerm: context.searchTerm))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, index > 0 && !items[index - 1].definitions.isEmpty ? 6 : 0)
@@ -402,5 +412,17 @@ struct DefinitionListView: View {
                 }
             }
         }
+    }
+}
+
+extension View {
+    /// `foregroundStyle` only when a color is given, so an enclosing style (a quote's secondary) still applies otherwise.
+    @ViewBuilder func foregroundStyle(optional color: Color?) -> some View {
+        if let color { foregroundStyle(color) } else { self }
+    }
+
+    /// `tint` only when a color is given, so the app's own tint applies otherwise.
+    @ViewBuilder func tint(optional color: Color?) -> some View {
+        if let color { tint(color) } else { self }
     }
 }

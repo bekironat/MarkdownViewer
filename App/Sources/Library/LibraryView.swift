@@ -246,6 +246,10 @@ struct SettingsView: View {
                         ForEach(AppSettings.Appearance.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                    Picker("Font", selection: $settings.readingFont) {
+                        ForEach(AppSettings.ReadingFont.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
                     VStack(alignment: .leading) {
                         Text("Text Size")
                         HStack {
@@ -256,6 +260,7 @@ struct SettingsView: View {
                             Image(systemName: "textformat.size.larger")
                         }
                         Text("The quick brown fox jumps over the lazy dog.")
+                            .font(.system(.body, design: settings.readingFont.theme.bodyFontDesign))
                             .dynamicTypeSize(settings.dynamicTypeSize)
                             .foregroundStyle(.secondary)
                     }

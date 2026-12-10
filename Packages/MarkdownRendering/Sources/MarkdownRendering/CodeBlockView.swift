@@ -6,19 +6,19 @@ import SwiftUI
 final class HighlightCache {
     static let shared = HighlightCache()
 
-    private struct Key: Hashable { let language: String?; let code: String }
+    private struct Key: Hashable { let language: String?; let code: String; let colors: [TokenKind: Color] }
     private var storage: [Key: AttributedString] = [:]
     /// Characters of code held; the cache empties past `maxCharacters` so huge blocks can't pile up.
     private var characters = 0
     private let maxCharacters = 4_000_000
 
-    func attributed(_ code: String, language: String?) -> AttributedString {
-        let key = Key(language: language, code: code)
+    func attributed(_ code: String, language: String?, theme: MarkdownTheme = .default) -> AttributedString {
+        let key = Key(language: language, code: code, colors: theme.syntaxColors)
         if let cached = storage[key] { return cached }
         var result = AttributedString()
         for segment in SyntaxHighlighter.highlight(code, language: language) {
             var piece = AttributedString(segment.text)
-            if let color = CodeTheme.color(for: segment.kind) { piece.foregroundColor = color }
+            if let color = theme.syntaxColor(for: segment.kind) { piece.foregroundColor = color }
             result.append(piece)
         }
         if storage.count >= 2000 || characters + code.utf16.count > maxCharacters {
@@ -32,6 +32,7 @@ final class HighlightCache {
 }
 
 struct CodeBlockView: View {
+    @Environment(\.markdownTheme) private var theme
     let language: String?
     let code: String
     @Environment(\.renderContext) private var context
@@ -40,7 +41,7 @@ struct CodeBlockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Rectangle().fill(Color.hairline.opacity(0.6)).frame(height: 1)
+            Rectangle().fill(theme.ruleColor.opacity(0.6)).frame(height: 1)
             if context.wrapCode {
                 codeBody.padding(12)
             } else {
@@ -52,8 +53,8 @@ struct CodeBlockView: View {
                 .scrollIndicators(.automatic)
             }
         }
-        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.hairline.opacity(0.5)))
+        .background(theme.codeBackground, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.ruleColor.opacity(0.5)))
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
@@ -80,7 +81,7 @@ struct CodeBlockView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(Color.codeHeader)
+        .background(theme.codeHeaderBackground)
     }
 
     private var codeBody: some View {
@@ -95,13 +96,13 @@ struct CodeBlockView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.system(.footnote, design: .monospaced))
+        .font(.system(.footnote, design: theme.codeFontDesign))
         .lineSpacing(2)
     }
 
     private var highlighted: AttributedString {
-        var text = HighlightCache.shared.attributed(code, language: language)
-        if !context.searchTerm.isEmpty { InlineRenderer.highlight(context.searchTerm, in: &text) }
+        var text = HighlightCache.shared.attributed(code, language: language, theme: theme)
+        if !context.searchTerm.isEmpty { InlineRenderer.highlight(context.searchTerm, in: &text, color: theme.searchHighlight) }
         return text
     }
 
