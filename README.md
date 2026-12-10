@@ -21,6 +21,7 @@ A fully native Markdown reader. It uses SwiftUI and Swift only: no web views and
 
   Tap a diagram for a full-screen, pinch-to-zoom view. Diagram types that aren't supported show their source instead.
 - **Streaming**: `MarkdownStream` (MarkdownCore) parses text that arrives a piece at a time, such as a reply streaming from a server or a model. Only the unfinished end is parsed again, and finished blocks keep their identity, so views don't redraw them. After every chunk the result equals a full parse. `StreamingMarkdownView(text:)` (MarkdownRendering) wraps it for SwiftUI, and `MarkdownDocumentView` shows any parsed document. Debug builds have a *Streaming Demo* sample.
+- **Custom renderers**: apps that embed MarkdownRendering can draw their own views for chosen code-block languages, such as `.markdownCodeBlockRenderer(for: "chart") { block in ChartView(csv: block.code) }`, or replace any block with `.markdownBlockRenderer { block in … }` (return nil to keep the built-in view; `DefaultBlockView` wraps it). Renderers reach blocks nested in lists, quotes and `<details>`. Links go through SwiftUI's `openURL` environment as usual.
 - **Navigation**:
   - The table of contents opens as a side column on iPad and a sheet on iPhone. You can filter it and choose how many heading levels it shows.
   - Heading anchors match GitHub's, so links like `[x](#2-variables--constants)` work.
@@ -65,6 +66,12 @@ Run the engine tests (they also parse your cheatsheets if they're at their usual
 
 ```bash
 cd Packages/MarkdownCore && swift test
+```
+
+Run the rendering tests (macOS):
+
+```bash
+cd Packages/MarkdownRendering && swift test
 ```
 
 To run on a device, set your team under *Signing & Capabilities* (or set `DEVELOPMENT_TEAM` in `project.yml`).

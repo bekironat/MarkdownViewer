@@ -4,16 +4,32 @@ import SwiftUI
 public struct BlockView: View {
     let block: MarkdownBlock
     var depth = 0
+    var usesCustomRenderers = true
     @Environment(\.renderContext) private var context
     @Environment(\.blockAlignment) private var alignment
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.markdownRenderers) private var renderers
 
     public init(block: MarkdownBlock, depth: Int = 0) {
         self.block = block
         self.depth = depth
     }
 
+    init(block: MarkdownBlock, depth: Int, usesCustomRenderers: Bool) {
+        self.block = block
+        self.depth = depth
+        self.usesCustomRenderers = usesCustomRenderers
+    }
+
     public var body: some View {
+        if usesCustomRenderers, !renderers.isEmpty, let custom = renderers.view(for: block) {
+            custom
+        } else {
+            builtIn
+        }
+    }
+
+    @ViewBuilder private var builtIn: some View {
         switch block {
         case .heading(let level, let content, _):
             HeadingView(level: level, content: content)

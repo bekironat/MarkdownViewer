@@ -12,5 +12,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "MarkdownRendering", dependencies: ["MarkdownCore"]),
+        .testTarget(name: "MarkdownRenderingTests", dependencies: ["MarkdownRendering"]),
     ]
 )
