@@ -408,6 +408,10 @@ private struct Tokenizer {
             emit(.macro, from: i, to: j + 1)
             return true
         }
+        if spec.macros.contains(word) {
+            emit(.macro, from: i, to: j)
+            return true
+        }
         if spec.keyKeys, isKeyPosition(end: j) {
             emit(.property, from: i, to: j)
             return true
@@ -428,6 +432,12 @@ private struct Tokenizer {
             emit(nextNonSpace(after: j) == "(" ? .function : .property, from: i, to: j)
             return true
         }
+        if spec.pascalCaseFunctions, prev != ":", prev != "<", prev != ",",
+           nextNonSpace(after: j) == "(" || (at(j) == "<" && looksLikeTurbofish(j)),
+           previousWord(before: i) != "new" {
+            emit(.function, from: i, to: j)
+            return true
+        }
         if spec.capitalizedTypes, let f = word.unicodeScalars.first, f.properties.isUppercase,
            word.unicodeScalars.contains(where: { $0.properties.isLowercase }) || word.count == 1 {
             emit(.type, from: i, to: j)
@@ -443,6 +453,18 @@ private struct Tokenizer {
         }
         emit(.plain, from: i, to: j)
         return true
+    }
+
+    /// The identifier just before `k`, skipping spaces (`new` in `new Vector3(…)`).
+    func previousWord(before k: Int) -> String {
+        var j = k - 1
+        while j >= 0, s[j] == " " || s[j] == "\t" { j -= 1 }
+        var start = j
+        while start >= 0, Self.isIdent(s[start]) { start -= 1 }
+        guard start < j else { return "" }
+        var view = String.UnicodeScalarView()
+        view.append(contentsOf: s[(start + 1)...j])
+        return String(view)
     }
 
     func previousNonSpace(before k: Int) -> Unicode.Scalar? {

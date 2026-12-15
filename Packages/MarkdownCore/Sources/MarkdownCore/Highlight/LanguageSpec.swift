@@ -7,6 +7,8 @@ struct LanguageSpec: Sendable {
     var keywords: Set<String> = []
     var types: Set<String> = []
     var literals: Set<String> = []
+    /// Words shown as macros, such as Unreal's `UCLASS` and `GENERATED_BODY`.
+    var macros: Set<String> = []
     var lineComments: [String] = []
     var blockComment: (String, String)?
     var nestedComments = false
@@ -25,6 +27,9 @@ struct LanguageSpec: Sendable {
     var macroBang = false
     var dollarVariables = false
     var capitalizedTypes = false
+    /// A capitalized word followed by `(` or a generic call is a method (C#'s `Update()`,
+    /// `GetComponent<Rigidbody>()`), not a type.
+    var pascalCaseFunctions = false
     var genericCalls = false
     var caseInsensitive = false
     var dashInIdentifiers = false
@@ -42,7 +47,10 @@ struct LanguageSpec: Sendable {
         case "kotlin", "kt", "kts": return kotlin
         case "java": return java
         case "c", "h": return c
-        case "cpp", "c++", "cc", "cxx", "hpp", "objc", "objective-c", "objectivec", "objcpp", "metal", "cuda", "glsl", "hlsl":
+        case "hlsl", "fx", "cginc", "usf", "ush": return hlsl
+        case "glsl", "vert", "frag", "gdshader", "gdshaderinc": return glsl
+        case "gdscript", "gd": return gdscript
+        case "cpp", "c++", "cc", "cxx", "hpp", "objc", "objective-c", "objectivec", "objcpp", "metal", "cuda", "unreal", "ue", "ue5":
             var spec = cpp
             if raw == "metal" { spec.name = "Metal"; spec.types.formUnion(metalTypes) }
             if raw.hasPrefix("obj") { spec.name = "Objective-C"; spec.attributePrefix = "@" }
@@ -190,9 +198,82 @@ struct LanguageSpec: Sendable {
             "reinterpret_cast", "const_cast", "co_await", "co_return", "co_yield", "concept", "requires",
             "kernel", "vertex", "fragment", "device", "constant", "threadgroup", "thread",
         ]),
-        types: cTypes.union(["std", "string", "vector", "unique_ptr", "shared_ptr", "auto", "nullptr_t"]),
+        types: cTypes.union(["std", "string", "vector", "unique_ptr", "shared_ptr", "auto", "nullptr_t"]).union(unrealTypes),
         literals: ["true", "false", "nullptr", "NULL"],
+        macros: unrealMacros,
         lineComments: ["//"], blockComment: ("/*", "*/"), charLiterals: true, cPreprocessor: true,
+        capitalizedTypes: true
+    )
+
+    /// Unreal Engine's reflection and logging macros.
+    static let unrealMacros: Set<String> = [
+        "UCLASS", "USTRUCT", "UENUM", "UINTERFACE", "UPROPERTY", "UFUNCTION", "UPARAM", "UMETA", "UDELEGATE",
+        "GENERATED_BODY", "GENERATED_UCLASS_BODY", "GENERATED_USTRUCT_BODY", "GENERATED_IINTERFACE_BODY",
+        "TEXT", "UE_LOG", "DECLARE_LOG_CATEGORY_EXTERN", "DEFINE_LOG_CATEGORY", "DECLARE_DYNAMIC_MULTICAST_DELEGATE",
+        "DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam", "DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams",
+        "DECLARE_DELEGATE", "DECLARE_MULTICAST_DELEGATE", "check", "checkf", "ensure", "ensureMsgf", "verify",
+        "FORCEINLINE", "UE_API",
+    ]
+    /// Unreal Engine's sized integer types (`FString`, `TArray` and friends are capitalized types already).
+    static let unrealTypes: Set<String> = ["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "TCHAR"]
+
+    static let shaderKeywords: Set<String> = [
+        "break", "case", "const", "continue", "default", "discard", "do", "else", "for", "if", "in", "inout", "out",
+        "return", "static", "struct", "switch", "uniform", "while",
+    ]
+
+    static let hlsl = LanguageSpec(
+        name: "HLSL",
+        keywords: shaderKeywords.union([
+            "cbuffer", "tbuffer", "register", "packoffset", "groupshared", "nointerpolation", "linear", "centroid",
+            "noperspective", "precise", "row_major", "column_major", "typedef", "namespace",
+        ]),
+        types: [
+            "void", "bool", "int", "uint", "half", "float", "double", "min16float", "min10float", "min16int",
+            "bool2", "bool3", "bool4", "int2", "int3", "int4", "uint2", "uint3", "uint4", "half2", "half3", "half4",
+            "float2", "float3", "float4", "float2x2", "float3x3", "float4x4", "float3x4", "float4x3", "half3x3", "half4x4",
+            "Texture2D", "Texture3D", "TextureCube", "Texture2DArray", "RWTexture2D", "SamplerState",
+            "SamplerComparisonState", "StructuredBuffer", "RWStructuredBuffer", "ByteAddressBuffer", "Buffer",
+            "sampler2D", "samplerCUBE", "fixed", "fixed2", "fixed3", "fixed4",
+        ],
+        literals: ["true", "false"],
+        lineComments: ["//"], blockComment: ("/*", "*/"), cPreprocessor: true, capitalizedTypes: true
+    )
+
+    static let glsl = LanguageSpec(
+        name: "GLSL",
+        keywords: shaderKeywords.union([
+            "layout", "attribute", "varying", "flat", "smooth", "noperspective", "centroid", "invariant", "precision",
+            "highp", "mediump", "lowp", "buffer", "shared", "coherent", "readonly", "writeonly",
+            // Godot shading language (.gdshader)
+            "shader_type", "render_mode", "instance", "global", "group_uniforms", "hint_range",
+            "source_color", "hint_normal", "filter_linear", "filter_nearest", "repeat_enable", "repeat_disable",
+        ]),
+        types: [
+            "void", "bool", "int", "uint", "float", "double", "vec2", "vec3", "vec4", "ivec2", "ivec3", "ivec4",
+            "uvec2", "uvec3", "uvec4", "bvec2", "bvec3", "bvec4", "dvec2", "dvec3", "dvec4", "mat2", "mat3", "mat4",
+            "mat2x3", "mat3x4", "mat4x3", "sampler2D", "sampler3D", "samplerCube", "sampler2DArray", "isampler2D",
+            "usampler2D", "image2D",
+        ],
+        literals: ["true", "false"],
+        lineComments: ["//"], blockComment: ("/*", "*/"), cPreprocessor: true
+    )
+
+    static let gdscript = LanguageSpec(
+        name: "GDScript",
+        keywords: [
+            "and", "as", "assert", "await", "break", "breakpoint", "class", "class_name", "const", "continue", "elif",
+            "else", "enum", "extends", "for", "func", "if", "in", "is", "match", "not", "or", "pass", "preload",
+            "return", "self", "signal", "static", "super", "var", "when", "while", "yield", "get", "set",
+        ],
+        types: [
+            "void", "bool", "int", "float", "String", "StringName", "NodePath", "Array", "Dictionary", "Variant",
+            "Callable", "Signal", "Object", "Vector2", "Vector2i", "Vector3", "Vector3i", "Vector4", "Color", "Rect2",
+            "Transform2D", "Transform3D", "Basis", "Quaternion", "PackedStringArray", "PackedFloat32Array",
+            "PackedInt32Array", "PackedVector2Array", "PackedByteArray",
+        ],
+        literals: ["true", "false", "null", "PI", "TAU", "INF", "NAN"],
+        lineComments: ["#"], stringQuotes: ["\"", "'"], tripleQuotes: true, attributePrefix: "@",
         capitalizedTypes: true
     )
 
@@ -342,7 +423,7 @@ struct LanguageSpec: Sendable {
                 "object", "dynamic", "nint", "Task", "List", "Dictionary"],
         literals: ["true", "false", "null"],
         lineComments: ["//"], blockComment: ("/*", "*/"), charLiterals: true, cPreprocessor: true, capitalizedTypes: true,
-        genericCalls: true
+        pascalCaseFunctions: true, genericCalls: true
     )
 
     static let php = LanguageSpec(
