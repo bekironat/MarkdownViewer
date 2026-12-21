@@ -1,0 +1,65 @@
+# CommonMark 0.31.2 (strict) examples the parser is known not to match, with their spec section.
+# Rewrite with: SPEC_RECORD=1 swift test --filter SpecTests
+21  # Backslash escapes
+31  # Entity and numeric character references
+91  # Setext headings
+148  # HTML blocks
+149  # HTML blocks
+150  # HTML blocks
+151  # HTML blocks
+152  # HTML blocks
+155  # HTML blocks
+156  # HTML blocks
+157  # HTML blocks
+158  # HTML blocks
+159  # HTML blocks
+160  # HTML blocks
+161  # HTML blocks
+162  # HTML blocks
+163  # HTML blocks
+164  # HTML blocks
+165  # HTML blocks
+166  # HTML blocks
+167  # HTML blocks
+169  # HTML blocks
+170  # HTML blocks
+171  # HTML blocks
+172  # HTML blocks
+173  # HTML blocks
+174  # HTML blocks
+176  # HTML blocks
+177  # HTML blocks
+178  # HTML blocks
+180  # HTML blocks
+181  # HTML blocks
+182  # HTML blocks
+185  # HTML blocks
+186  # HTML blocks
+188  # HTML blocks
+189  # HTML blocks
+190  # HTML blocks
+191  # HTML blocks
+201  # Link reference definitions
+344  # Code spans
+475  # Emphasis and strong emphasis
+491  # Links
+524  # Links
+536  # Links
+571  # Links
+613  # Raw HTML
+614  # Raw HTML
+615  # Raw HTML
+616  # Raw HTML
+617  # Raw HTML
+619  # Raw HTML
+622  # Raw HTML
+623  # Raw HTML
+624  # Raw HTML
+625  # Raw HTML
+626  # Raw HTML
+627  # Raw HTML
+628  # Raw HTML
+629  # Raw HTML
+632  # Raw HTML
+642  # Hard line breaks
+643  # Hard line breaks

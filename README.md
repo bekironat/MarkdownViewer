@@ -86,6 +86,16 @@ ScrollView {
 .markdownTheme(.serif)
 ```
 
+Every extension is on by default. `MarkdownParser.Options` can turn groups of them off
+(`.noRawHTML`, `.noImages`, `.noMath`, `.noEmoji`, `.noWikiLinks`, `.noAutolinks`,
+`.noGitHubExtensions`, `.noExtendedSyntax`), and has two presets: `.strictCommonMark` for plain
+CommonMark, and `.untrusted` for text your app doesn't control, such as a model's reply (no raw
+HTML, images become links, no wiki links):
+
+```swift
+StreamingMarkdownView(text: reply, options: .untrusted)
+```
+
 Both libraries support iOS 18 and macOS 15.
 
 **Documentation.** The public API is documented in DocC, with guides for parsing, streaming, theming
@@ -121,7 +131,8 @@ cd Packages/MarkdownCore && swift test
 
 They include the [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/) spec examples and the
 [GFM](https://github.github.com/gfm/) extension examples (tables, task lists, strikethrough,
-autolinks). Currently 581 of 652 CommonMark examples and all 23 GFM examples match. The rest are
+autolinks). Currently 581 of 652 CommonMark examples and all 23 GFM examples match, and 589 with
+`.strictCommonMark`. The rest are
 listed in `Tests/MarkdownCoreTests/Spec/*-known-failures.txt`: mostly raw HTML, which is drawn
 natively instead of passed through, plus places where GitHub's autolinks and `[[wiki links]]`
 deliberately read text that plain CommonMark leaves alone. The tests fail when a passing

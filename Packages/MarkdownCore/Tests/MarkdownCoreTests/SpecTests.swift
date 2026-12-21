@@ -27,6 +27,12 @@ struct SpecTests {
         try check(examples: "commonmark-0.31.2.json", knownFailures: "commonmark-known-failures.txt", name: "CommonMark 0.31.2")
     }
 
+    /// With every extension off, only raw HTML (drawn natively) should still differ.
+    @Test func commonMarkStrict() throws {
+        try check(examples: "commonmark-0.31.2.json", knownFailures: "commonmark-strict-known-failures.txt",
+                  name: "CommonMark 0.31.2 (strict)", options: .strictCommonMark)
+    }
+
     @Test func gfmExtensions() throws {
         // Bare `www.` links get `https://`, not GitHub's `http://`, on purpose.
         try check(examples: "gfm-0.29-extensions.json", knownFailures: "gfm-known-failures.txt", name: "GFM 0.29 extensions") {
@@ -36,7 +42,7 @@ struct SpecTests {
 
     /// `adjustExpected` changes the spec's HTML where the parser differs from it by design.
     private func check(examples file: String, knownFailures listFile: String, name: String,
-                       adjustExpected: (String) -> String = { $0 }) throws {
+                       options: MarkdownParser.Options = [], adjustExpected: (String) -> String = { $0 }) throws {
         let data = try Data(contentsOf: Self.directory.appending(path: file))
         let examples = try JSONDecoder().decode([Example].self, from: data)
         let listURL = Self.directory.appending(path: listFile)
@@ -44,7 +50,7 @@ struct SpecTests {
 
         var failing: [Example] = []
         for example in examples {
-            let actual = SpecHTMLRenderer.render(MarkdownParser.parse(example.markdown))
+            let actual = SpecHTMLRenderer.render(MarkdownParser.parse(example.markdown, options: options))
             if normalizeSpecHTML(actual) != normalizeSpecHTML(adjustExpected(example.html)) { failing.append(example) }
         }
         let failingNumbers = Set(failing.map(\.example))
@@ -57,7 +63,7 @@ struct SpecTests {
             return
         }
         for example in failing where !known.contains(example.example) {
-            let actual = SpecHTMLRenderer.render(MarkdownParser.parse(example.markdown))
+            let actual = SpecHTMLRenderer.render(MarkdownParser.parse(example.markdown, options: options))
             Issue.record("""
             \(name) example \(example.example) (\(example.section)) no longer passes.
             Markdown: \(example.markdown.debugDescription)

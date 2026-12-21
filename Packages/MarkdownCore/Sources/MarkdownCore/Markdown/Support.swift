@@ -196,7 +196,7 @@ struct BlockConverter {
     mutating func convert(_ raw: RawBlock, slugger: inout Slugger) -> MarkdownBlock {
         switch raw {
         case .heading(let level, let text):
-            if let (title, id) = Self.customID(in: text) {
+            if !inlineParser.options.contains(.noExtendedSyntax), let (title, id) = Self.customID(in: text) {
                 slugger.reserve(id)
                 return .heading(level: level, content: inlineParser.parse(title), anchor: id)
             }
@@ -209,7 +209,8 @@ struct BlockConverter {
         case .quote(let children):
             var blocks = convertBlocks(children, slugger: &slugger)
             var callout: Callout?
-            if case .paragraph(let inlines)? = blocks.first,
+            if !inlineParser.options.contains(.noGitHubExtensions),
+               case .paragraph(let inlines)? = blocks.first,
                case .text(let first)? = inlines.first,
                let detected = Self.callout(from: first) {
                 callout = detected.callout

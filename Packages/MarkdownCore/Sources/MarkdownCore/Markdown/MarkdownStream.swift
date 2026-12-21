@@ -57,6 +57,8 @@ public struct MarkdownStream: Sendable {
     /// Creates an empty stream.
     public init(options: MarkdownParser.Options = []) {
         self.options = options
+        // Without extended syntax there is no front matter to wait for.
+        frontMatterDecided = options.contains(.noExtendedSyntax)
     }
 
     /// Creates a stream that has already received `text`.
@@ -111,6 +113,7 @@ public struct MarkdownStream: Sendable {
         }
 
         var parser = BlockParser()
+        parser.options = options
         parser.topLevelStarts = []
         var raws = parser.parseBlocks(lines[...])
         let starts = parser.topLevelStarts ?? []
@@ -118,7 +121,8 @@ public struct MarkdownStream: Sendable {
         let footnotes = committed.footnotes.merging(parser.footnotes) { first, _ in first }
         var abbreviations = committed.abbreviations
         abbreviations.merge(parser.abbreviations)
-        let inlineParser = InlineParser(references: references, footnotes: Set(footnotes.keys), abbreviations: abbreviations)
+        let inlineParser = InlineParser(references: references, footnotes: Set(footnotes.keys), abbreviations: abbreviations,
+                                        options: options)
         if references != committed.convertedReferences || Set(footnotes.keys) != committed.convertedFootnotes
             || abbreviations != committed.convertedAbbreviations {
             reconvertCommitted(with: inlineParser)
@@ -129,6 +133,7 @@ public struct MarkdownStream: Sendable {
             // Parse the committed lines on their own to learn which references and footnotes they
             // define; they must split into exactly the same blocks.
             var chunkParser = BlockParser()
+            chunkParser.options = options
             if chunkParser.parseBlocks(lines[..<starts[count]]).count == count {
                 committed.references.merge(chunkParser.references) { first, _ in first }
                 committed.footnotes.merge(chunkParser.footnotes) { first, _ in first }
@@ -155,8 +160,8 @@ public struct MarkdownStream: Sendable {
         let mainCount = blocks.count
         MarkdownParser.appendFootnotes(footnotes, to: &blocks, anchors: &anchors, outline: &outline,
                                        converter: &converter, slugger: &slugger)
-        if options.contains(.smartPunctuation) {
-            for i in mainCount..<blocks.count { blocks[i] = blocks[i].mappingInlines(SmartPunctuation.apply) }
+        if let transform = MarkdownParser.inlineTransform(for: options) {
+            for i in mainCount..<blocks.count { blocks[i] = blocks[i].mappingInlines(transform) }
         }
         document = MarkdownDocument(blocks: blocks, anchors: anchors, outline: outline, metadataTitle: frontMatter?.title)
     }
@@ -200,8 +205,8 @@ public struct MarkdownStream: Sendable {
         let index = blocks.count
         let outlineCount = outline.count
         MarkdownParser.collectAnchors(in: block, index: index, anchors: &anchors, outline: &outline)
-        if options.contains(.smartPunctuation) {
-            block = block.mappingInlines(SmartPunctuation.apply)
+        if let transform = MarkdownParser.inlineTransform(for: options) {
+            block = block.mappingInlines(transform)
             if case .heading(_, let content, _) = block {
                 for i in outlineCount..<outline.count { outline[i].title = content.plainText }
             }

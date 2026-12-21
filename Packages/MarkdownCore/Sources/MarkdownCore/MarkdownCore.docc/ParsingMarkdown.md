@@ -54,3 +54,31 @@ the text a reader sees.
 
 ``MarkdownParser/Options/smartPunctuation`` turns straight quotes into curly ones, `--` and
 `---` into dashes, and `...` into an ellipsis. Code is left alone.
+
+Every extension is on by default. The `no…` options turn groups of them off, and what they would
+have matched is read as plain CommonMark, usually as text:
+
+| Option | Turns off |
+|---|---|
+| ``MarkdownParser/Options/noRawHTML`` | HTML blocks and inline HTML, which show as text |
+| ``MarkdownParser/Options/noImages`` | Images, which become links to the image |
+| ``MarkdownParser/Options/noMath`` | `$…$` and `$$…$$` (a code block fenced as `math` is still math) |
+| ``MarkdownParser/Options/noEmoji`` | `:shortcode:` emoji |
+| ``MarkdownParser/Options/noWikiLinks`` | `[[Page]]` links |
+| ``MarkdownParser/Options/noAutolinks`` | Bare URLs and email addresses (`<https://…>` still links) |
+| ``MarkdownParser/Options/noGitHubExtensions`` | Tables, task lists, strikethrough, footnotes and alerts |
+| ``MarkdownParser/Options/noExtendedSyntax`` | Front matter, definition lists, `{#id}` headings, admonitions, tabs, `==`/`++`/`^` marks, abbreviations and image sizes |
+
+Two presets combine them:
+
+- ``MarkdownParser/Options/strictCommonMark`` turns every extension off, so a document reads as the
+  CommonMark spec says. HTML and images are still drawn.
+- ``MarkdownParser/Options/untrusted`` is for text your app doesn't control, such as a reply from a
+  server or a model: no raw HTML, no images downloaded without a tap, and no wiki links that
+  would open local files.
+
+```swift
+let reply = MarkdownParser.parse(text, options: [.untrusted, .smartPunctuation])
+```
+
+``MarkdownStream`` and `StreamingMarkdownView` take the same options.

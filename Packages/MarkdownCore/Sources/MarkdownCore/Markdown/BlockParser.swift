@@ -12,11 +12,49 @@ public enum MarkdownParser {
     public static let maxBlockNesting = 24
 
     /// Optional parsing behaviour.
-    public struct Options: OptionSet, Sendable {
+    ///
+    /// With no options, every extension the parser knows is on. The `no…` options turn groups of
+    /// them off; what they would have matched is read as plain CommonMark, usually as text.
+    /// ``strictCommonMark`` and ``untrusted`` combine them for common cases.
+    public struct Options: OptionSet, Sendable, Hashable {
         public let rawValue: Int
         public init(rawValue: Int) { self.rawValue = rawValue }
+
         /// Curly quotes, en/em dashes from `--`/`---`, and `…` from `...`.
-        public static let smartPunctuation = Options(rawValue: 1)
+        public static let smartPunctuation = Options(rawValue: 1 << 0)
+
+        /// HTML blocks and inline HTML (`<details>`, `<img>`, `<br>`, `<kbd>`…) are shown as text
+        /// instead of being drawn. Angle-bracket autolinks such as `<https://example.com>` still work.
+        public static let noRawHTML = Options(rawValue: 1 << 1)
+        /// Images become links to the image, showing their alt text, so nothing is downloaded
+        /// until the reader taps one. Applies to Markdown images and, unless ``noRawHTML`` is set,
+        /// HTML `<img>`.
+        public static let noImages = Options(rawValue: 1 << 2)
+        /// `$…$` and `$$…$$` are text. A fenced code block whose language is `math` is still math.
+        public static let noMath = Options(rawValue: 1 << 3)
+        /// `:rocket:` emoji shortcodes are text.
+        public static let noEmoji = Options(rawValue: 1 << 4)
+        /// `[[Page]]` wiki links are text.
+        public static let noWikiLinks = Options(rawValue: 1 << 5)
+        /// Bare URLs (`https://…`, `www.…`) and email addresses in text aren't links. Links in
+        /// angle brackets, `<https://…>`, still are.
+        public static let noAutolinks = Options(rawValue: 1 << 6)
+        /// The GitHub extensions to CommonMark other than autolinks: tables, task list
+        /// checkboxes, `~~strikethrough~~`, footnotes and `> [!NOTE]` alerts.
+        public static let noGitHubExtensions = Options(rawValue: 1 << 7)
+        /// Syntax from beyond CommonMark and GitHub: front matter, definition lists, `{#id}`
+        /// headings, MkDocs and Docusaurus admonitions, MkDocs tabs, `==highlight==`,
+        /// `++inserted++`, `^superscript^`, abbreviations and `{width=…}` image sizes.
+        public static let noExtendedSyntax = Options(rawValue: 1 << 8)
+
+        /// Plain CommonMark: every extension off, so a document reads as the CommonMark spec
+        /// says. HTML and images are still drawn, as CommonMark allows.
+        public static let strictCommonMark: Options = [
+            .noMath, .noEmoji, .noWikiLinks, .noAutolinks, .noGitHubExtensions, .noExtendedSyntax,
+        ]
+        /// For text the app doesn't control, such as a reply from a server or a model: no raw
+        /// HTML, no images downloaded without a tap, and no wiki links that would open local files.
+        public static let untrusted: Options = [.noRawHTML, .noImages, .noWikiLinks]
     }
 
     /// Parses `source` into a document.
@@ -24,9 +62,9 @@ public enum MarkdownParser {
     /// Parsing never fails: anything that isn't valid Markdown is shown as text. Hostile input
     /// is bounded (nesting depth, link and diagram sizes), so this is safe to run on untrusted text.
     public static func parse(_ source: String, options: Options = []) -> MarkdownDocument {
-        var document = parse(source)
-        if options.contains(.smartPunctuation) {
-            document.blocks = document.blocks.map { $0.mappingInlines(SmartPunctuation.apply) }
+        var document = parseBlocks(source, options: options)
+        if let transform = inlineTransform(for: options) {
+            document.blocks = document.blocks.map { $0.mappingInlines(transform) }
             document.outline = document.outline.map { item in
                 var item = item
                 if case .heading(_, let content, _) = document.blocks[item.blockIndex] { item.title = content.plainText }
@@ -38,12 +76,29 @@ public enum MarkdownParser {
 
     /// Parses `source` with no options.
     public static func parse(_ source: String) -> MarkdownDocument {
+        parse(source, options: [])
+    }
+
+    /// The change options make to inline content once a block is parsed, if any: images become
+    /// links, then punctuation is made smart.
+    static func inlineTransform(for options: Options) -> (([MarkdownInline]) -> [MarkdownInline])? {
+        switch (options.contains(.noImages), options.contains(.smartPunctuation)) {
+        case (false, false): nil
+        case (true, false): { ImagesAsLinks.apply($0) }
+        case (false, true): { SmartPunctuation.apply($0) }
+        case (true, true): { SmartPunctuation.apply(ImagesAsLinks.apply($0)) }
+        }
+    }
+
+    /// The document before ``inlineTransform(for:)``.
+    private static func parseBlocks(_ source: String, options: Options) -> MarkdownDocument {
         var lines = normalizeLines(source)
-        let frontMatter = FrontMatter.extract(from: &lines)
+        let frontMatter = options.contains(.noExtendedSyntax) ? nil : FrontMatter.extract(from: &lines)
         var blockParser = BlockParser()
+        blockParser.options = options
         let raw = blockParser.parseBlocks(lines[...])
         let inlineParser = InlineParser(references: blockParser.references, footnotes: Set(blockParser.footnotes.keys),
-                                        abbreviations: blockParser.abbreviations)
+                                        abbreviations: blockParser.abbreviations, options: options)
         var slugger = Slugger()
         var converter = BlockConverter(inlineParser: inlineParser)
         var blocks: [MarkdownBlock] = []
@@ -298,6 +353,8 @@ struct LinkReference: Sendable, Equatable {
 // MARK: - Block parser
 
 struct BlockParser {
+    /// Which extensions to recognize.
+    var options: MarkdownParser.Options = []
     var references: [String: LinkReference] = [:]
     /// Normalized footnote label → its definition's blocks (the first definition wins).
     var footnotes: [String: [RawBlock]] = [:]
@@ -311,6 +368,11 @@ struct BlockParser {
     /// Deeper nesting is kept as plain text. Unbounded nesting would let a few hundred bytes of
     /// `>>>>…` exhaust the stack.
     static let maxNesting = 16
+
+    private var gitHubExtensions: Bool { !options.contains(.noGitHubExtensions) }
+    private var extendedSyntax: Bool { !options.contains(.noExtendedSyntax) }
+    private var mathBlocks: Bool { !options.contains(.noMath) }
+    private var rawHTML: Bool { !options.contains(.noRawHTML) }
 
     /// Parses the content of a quote, list item or footnote, one level deeper.
     private mutating func parseNested(_ lines: ArraySlice<String>) -> [RawBlock] {
@@ -387,7 +449,7 @@ struct BlockParser {
                 continue
             }
 
-            if paragraph.isEmpty, trimmed.hasPrefix("*["), abbreviations.define(from: trimmed) {
+            if extendedSyntax, paragraph.isEmpty, trimmed.hasPrefix("*["), abbreviations.define(from: trimmed) {
                 i += 1
                 continue
             }
@@ -410,7 +472,7 @@ struct BlockParser {
                 continue
             }
 
-            if trimmed.hasPrefix("$$"), let (latex, next) = Self.displayMath(lines, from: i) {
+            if mathBlocks, trimmed.hasPrefix("$$"), let (latex, next) = Self.displayMath(lines, from: i) {
                 flush(&blocks, &paragraph, &self)
                 blocks.append(.code(language: "math", code: latex))
                 i = next
@@ -418,7 +480,7 @@ struct BlockParser {
             }
 
             // Only with indented content below, so `!!! Wow` in prose stays text.
-            if trimmed.hasPrefix("!!!") || trimmed.hasPrefix("???"), let opener = Self.mkdocsAdmonition(trimmed),
+            if extendedSyntax, trimmed.hasPrefix("!!!") || trimmed.hasPrefix("???"), let opener = Self.mkdocsAdmonition(trimmed),
                var bodyEnd = Optional(i + 1), case let content = Self.indentedBody(lines, from: &bodyEnd), !content.isEmpty {
                 flush(&blocks, &paragraph, &self)
                 i = bodyEnd
@@ -428,7 +490,7 @@ struct BlockParser {
                 continue
             }
 
-            if trimmed.hasPrefix("==="), let tab = Self.mkdocsTab(trimmed),
+            if extendedSyntax, trimmed.hasPrefix("==="), let tab = Self.mkdocsTab(trimmed),
                var bodyEnd = Optional(i + 1), case let content = Self.indentedBody(lines, from: &bodyEnd), !content.isEmpty {
                 flush(&blocks, &paragraph, &self)
                 i = bodyEnd
@@ -446,7 +508,7 @@ struct BlockParser {
                 continue
             }
 
-            if trimmed.hasPrefix(":::"), let opener = Self.docusaurusAdmonition(trimmed) {
+            if extendedSyntax, trimmed.hasPrefix(":::"), let opener = Self.docusaurusAdmonition(trimmed) {
                 flush(&blocks, &paragraph, &self)
                 i += 1
                 var body: [String] = []
@@ -462,7 +524,7 @@ struct BlockParser {
                 continue
             }
 
-            if let firstLine = Self.definitionMarker(trimmed) {
+            if extendedSyntax, let firstLine = Self.definitionMarker(trimmed) {
                 var items: [(term: String, definitions: [[RawBlock]])]?
                 if !paragraph.isEmpty {
                     // `Term` (one per line) right above `: definition`.
@@ -517,7 +579,7 @@ struct BlockParser {
                 continue
             }
 
-            if let (label, firstLine) = Self.footnoteDefinition(trimmed) {
+            if gitHubExtensions, let (label, firstLine) = Self.footnoteDefinition(trimmed) {
                 flush(&blocks, &paragraph, &self)
                 i += 1
                 parseFootnote(label: label, firstLine: firstLine, lines: lines, from: &i)
@@ -553,7 +615,7 @@ struct BlockParser {
                             lastWasParagraphText = true
                         }
                         i += 1
-                    } else if lastWasParagraphText, !l.isBlankLine, !Self.startsBlock(l) {
+                    } else if lastWasParagraphText, !l.isBlankLine, !startsBlock(l) {
                         quoteLines.append(Self.lazyContinuation(l))
                         i += 1
                     } else {
@@ -564,14 +626,14 @@ struct BlockParser {
                 continue
             }
 
-            if i + 1 < lines.endIndex, trimmed.contains("|"),
+            if gitHubExtensions, i + 1 < lines.endIndex, trimmed.contains("|"),
                let alignments = Self.tableDelimiterRow(lines[i + 1]),
                Self.splitTableRow(String(trimmed)).count == alignments.count {
                 flush(&blocks, &paragraph, &self)
                 let header = Self.splitTableRow(String(trimmed))
                 i += 2
                 var rows: [[String]] = []
-                while i < lines.endIndex, !lines[i].isBlankLine, !Self.startsBlock(lines[i]) || lines[i].contains("|") {
+                while i < lines.endIndex, !lines[i].isBlankLine, !startsBlock(lines[i]) || lines[i].contains("|") {
                     var cells = Self.splitTableRow(lines[i].trimmingCharacters(in: .whitespaces))
                     if cells.count < header.count { cells += Array(repeating: "", count: header.count - cells.count) }
                     if cells.count > header.count { cells = Array(cells.prefix(header.count)) }
@@ -593,7 +655,7 @@ struct BlockParser {
                 }
             }
 
-            if trimmed.hasPrefix("<"), HTMLSupport.isBlockStart(trimmed) {
+            if rawHTML, trimmed.hasPrefix("<"), HTMLSupport.isBlockStart(trimmed) {
                 if paragraph.isEmpty || !trimmed.hasPrefix("<a") {
                     flush(&blocks, &paragraph, &self)
                     var htmlLines: [String] = []
@@ -731,7 +793,7 @@ struct BlockParser {
             let indent = l.leadingSpaces
             if indent >= 2 {
                 body.append(String(l.droppingLeadingSpaces(min(indent, contentIndent))))
-            } else if !previousBlank, !Self.startsBlock(l),
+            } else if !previousBlank, !startsBlock(l),
                       // a line followed by `: …` is the next term, not more of this definition
                       !(i + 1 < lines.endIndex && Self.definitionMarker(lines[i + 1].droppingLeadingSpaces(lines[i + 1].leadingSpaces)) != nil) {
                 body.append(l)  // lazy continuation
@@ -802,7 +864,7 @@ struct BlockParser {
                     continue
                 }
                 if previousBlank || itemLines.isEmpty { break }
-                if !Self.startsBlock(l) {
+                if !startsBlock(l) {
                     itemLines.append(Self.lazyContinuation(l))
                     i += 1
                     continue
@@ -818,7 +880,7 @@ struct BlockParser {
             if Self.hasInternalBlankLine(itemLines) { tight = false }
 
             var checkbox: Bool?
-            if let firstLine = itemLines.first {
+            if gitHubExtensions, let firstLine = itemLines.first {
                 let lower = firstLine.lowercased()
                 if lower.hasPrefix("[ ] ") || lower == "[ ]" {
                     checkbox = false
@@ -907,7 +969,7 @@ struct BlockParser {
             } else if l.leadingSpaces >= 4 {
                 noteLines.append(String(l.droppingLeadingSpaces(4)))
                 previousBlank = false
-            } else if !previousBlank, !Self.startsBlock(l) {
+            } else if !previousBlank, !startsBlock(l) {
                 noteLines.append(String(l.droppingLeadingSpaces(l.leadingSpaces)))  // lazy continuation
             } else {
                 break
@@ -1073,19 +1135,19 @@ struct BlockParser {
     }
 
     /// Whether a line starts a non-paragraph block (used to end lazy continuations).
-    static func startsBlock(_ line: String) -> Bool {
+    func startsBlock(_ line: String) -> Bool {
         let indent = line.leadingSpaces
         guard indent < 4 else { return false }
         let t = line.droppingLeadingSpaces(indent)
         return Fence(t) != nil
-            || atxHeading(t) != nil
-            || isThematicBreak(t)
+            || Self.atxHeading(t) != nil
+            || Self.isThematicBreak(t)
             || t.hasPrefix(">")
             || ListMarker(t) != nil
-            || footnoteDefinition(t) != nil
-            || t.hasPrefix("$$")
-            || definitionMarker(t) != nil
-            || (t.hasPrefix("<") && HTMLSupport.isBlockStart(t) && !t.hasPrefix("<a"))
+            || (gitHubExtensions && Self.footnoteDefinition(t) != nil)
+            || (mathBlocks && t.hasPrefix("$$"))
+            || (extendedSyntax && Self.definitionMarker(t) != nil)
+            || (rawHTML && t.hasPrefix("<") && HTMLSupport.isBlockStart(t) && !t.hasPrefix("<a"))
     }
 
     /// `$$ … $$` display math, on one line or several: its LaTeX and the line after it. An opening

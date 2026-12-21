@@ -8,17 +8,21 @@ struct InlineParser: Sendable {
     /// Normalized labels of the document's footnote definitions; `[^x]` without one stays text.
     let footnotes: Set<String>
     let abbreviations: Abbreviations
+    /// Which extensions to recognize.
+    let options: MarkdownParser.Options
     private let abbreviationMatcher: NSRegularExpression?
 
-    init(references: [String: LinkReference], footnotes: Set<String> = [], abbreviations: Abbreviations = Abbreviations()) {
+    init(references: [String: LinkReference], footnotes: Set<String> = [], abbreviations: Abbreviations = Abbreviations(),
+         options: MarkdownParser.Options = []) {
         self.references = references
         self.footnotes = footnotes
         self.abbreviations = abbreviations
+        self.options = options
         abbreviationMatcher = abbreviations.matcher()
     }
 
     func parse(_ text: String) -> [MarkdownInline] {
-        var state = State(chars: Array(text), references: references, footnotes: footnotes)
+        var state = State(chars: Array(text), references: references, footnotes: footnotes, options: options)
         state.run()
         let inlines = state.finish()
         guard let abbreviationMatcher else { return inlines }
@@ -62,6 +66,7 @@ struct InlineParser: Sendable {
         let chars: [Character]
         let references: [String: LinkReference]
         let footnotes: Set<String>
+        let options: MarkdownParser.Options
         var pos = 0
         var nodes: [Node] = []
         var pendingText = ""
@@ -72,10 +77,11 @@ struct InlineParser: Sendable {
         /// Link openers (`[`) below this index are inactive: a link can't contain another link.
         var inactiveBelow = 0
 
-        init(chars: [Character], references: [String: LinkReference], footnotes: Set<String>) {
+        init(chars: [Character], references: [String: LinkReference], footnotes: Set<String>, options: MarkdownParser.Options) {
             self.chars = chars
             self.references = references
             self.footnotes = footnotes
+            self.options = options
         }
 
         var atEnd: Bool { pos >= chars.count }
@@ -98,7 +104,11 @@ struct InlineParser: Sendable {
                 switch c {
                 case "\\": handleBackslash()
                 case "`": handleBackticks()
-                case "*", "_", "~", "=", "+", "^": handleDelimiterRun(c)
+                case "*", "_": handleDelimiterRun(c)
+                case "~":
+                    if options.contains(.noGitHubExtensions) { pendingText.append(c); pos += 1 } else { handleDelimiterRun(c) }
+                case "=", "+", "^":
+                    if options.contains(.noExtendedSyntax) { pendingText.append(c); pos += 1 } else { handleDelimiterRun(c) }
                 case "!":
                     if char(at: pos + 1) == "[" {
                         flushText()
@@ -110,9 +120,9 @@ struct InlineParser: Sendable {
                         pendingText.append(c); pos += 1
                     }
                 case "[":
-                    if char(at: pos + 1) == "[", handleWikiLink() {
+                    if char(at: pos + 1) == "[", !options.contains(.noWikiLinks), handleWikiLink() {
                         continue
-                    } else if let (label, end) = footnoteReference(at: pos) {
+                    } else if !options.contains(.noGitHubExtensions), let (label, end) = footnoteReference(at: pos) {
                         append(.footnoteReference(label: label, number: 0))
                         pos = end
                     } else {
@@ -123,16 +133,16 @@ struct InlineParser: Sendable {
                     }
                 case "]": handleCloseBracket()
                 case "$":
-                    if !handleMath() { pendingText.append(c); pos += 1 }
+                    if options.contains(.noMath) || !handleMath() { pendingText.append(c); pos += 1 }
                 case ":":
-                    if !handleEmoji() { pendingText.append(c); pos += 1 }
+                    if options.contains(.noEmoji) || !handleEmoji() { pendingText.append(c); pos += 1 }
                 case "<": handleAngle()
                 case "&": handleEntity()
                 case "\n": handleNewline()
                 case "h", "w", "f", "H", "W", "F":
-                    if !handleBareURL() { pendingText.append(c); pos += 1 }
+                    if options.contains(.noAutolinks) || !handleBareURL() { pendingText.append(c); pos += 1 }
                 case "@":
-                    if !handleBareEmail() { pendingText.append(c); pos += 1 }
+                    if options.contains(.noAutolinks) || !handleBareEmail() { pendingText.append(c); pos += 1 }
                 default:
                     pendingText.append(c)
                     pos += 1
@@ -241,7 +251,7 @@ struct InlineParser: Sendable {
             case "^": count == 1
             default: true
             }
-            if !valid || (c == "_" && isInsideEmailAddress(from: pos)) {
+            if !valid || (c == "_" && !options.contains(.noAutolinks) && isInsideEmailAddress(from: pos)) {
                 pendingText += String(repeating: c, count: count)
                 return
             }
@@ -321,7 +331,7 @@ struct InlineParser: Sendable {
             inactiveBelow = min(inactiveBelow, openerIndex)
             if isImage {
                 var width: Double?, height: Double?
-                if char(at: end) == "{", let (attributes, after) = imageAttributes(from: end) {
+                if char(at: end) == "{", !options.contains(.noExtendedSyntax), let (attributes, after) = imageAttributes(from: end) {
                     width = attributes.width; height = attributes.height; end = after
                 }
                 nodes.append(.inline(.image(source: dest, alt: content.plainText, title: title,
@@ -478,6 +488,12 @@ struct InlineParser: Sendable {
                 }
                 // Inline HTML.
                 let tagText = String(chars[pos...close])
+                if options.contains(.noRawHTML) {
+                    // Not HTML: the `<` is text and what follows is parsed as usual.
+                    pendingText.append("<")
+                    pos += 1
+                    return
+                }
                 if tagText.hasPrefix("<!--") {
                     var k = pos + 4
                     while k + 2 < chars.count, !(chars[k] == "-" && chars[k + 1] == "-" && chars[k + 2] == ">") { k += 1 }

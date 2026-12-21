@@ -7,6 +7,10 @@ Changes to the MarkdownCore and MarkdownRendering libraries. Versions follow
 
 ### MarkdownCore
 
+- Parser options that turn extensions off: `.noRawHTML`, `.noImages` (images become links),
+  `.noMath`, `.noEmoji`, `.noWikiLinks`, `.noAutolinks`, `.noGitHubExtensions` and
+  `.noExtendedSyntax`, with the presets `.strictCommonMark` and `.untrusted`. The default is
+  unchanged. `MarkdownStream` and `StreamingMarkdownView` take them too.
 - Syntax highlighting for GDScript (`gdscript`, `gd`), HLSL (`hlsl`, `fx`, `cginc`, `usf`, `ush`) and
   GLSL (`glsl`, `vert`, `frag`), including Godot's shading language (`gdshader`). HLSL and GLSL
   were highlighted as C++ before; they now have their own shader keywords and vector and matrix types.
@@ -34,6 +38,8 @@ Changes to the MarkdownCore and MarkdownRendering libraries. Versions follow
 
 ### Project
 
+- The CommonMark spec examples also run with `.strictCommonMark` (589 of 652 match; the rest are
+  raw HTML and one link edge case).
 - The CommonMark 0.31.2 spec examples and the GFM extension examples run as tests, with the
   examples that don't match yet listed so regressions are caught.
 - Continuous integration on GitHub Actions: tests, an iOS Simulator build and the API check.
