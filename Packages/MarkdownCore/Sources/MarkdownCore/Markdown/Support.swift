@@ -131,6 +131,28 @@ enum Entities {
         return named[body]
     }
 
+    /// Removes backslash escapes of ASCII punctuation and decodes entities in one pass, as in
+    /// link destinations, link titles and code fence info strings. An escaped `\&` stays literal.
+    static func unescapeAndDecode(_ text: String) -> String {
+        guard text.contains("\\") else { return decode(text) }
+        var out = ""
+        var pending = ""  // text since the last escape, still to be entity-decoded
+        var i = text.startIndex
+        while i < text.endIndex {
+            let next = text.index(after: i)
+            if text[i] == "\\", next < text.endIndex, text[next].isASCII, text[next].isPunctuation || text[next].isSymbol {
+                out += decode(pending)
+                pending = ""
+                out.append(text[next])
+                i = text.index(after: next)
+                continue
+            }
+            pending.append(text[i])
+            i = next
+        }
+        return out + decode(pending)
+    }
+
     static func decode(_ text: String) -> String {
         guard text.contains("&") else { return text }
         var out = ""

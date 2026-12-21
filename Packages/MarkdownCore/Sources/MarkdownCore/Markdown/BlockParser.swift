@@ -108,6 +108,8 @@ public enum MarkdownParser {
             .map { expandLeadingTabs(String($0)) }
     }
 
+    /// Expands tabs in a line's indentation, including tabs after block markers such as `>`, `-`,
+    /// `1.` and `#`, so `>\t\tcode` and `#\tTitle` line up as if typed with spaces (tab stops of 4).
     static func expandLeadingTabs(_ line: String) -> String {
         guard line.contains("\t") else { return line }
         var out = ""
@@ -119,7 +121,8 @@ public enum MarkdownParser {
                 let width = 4 - column % 4
                 out += String(repeating: " ", count: width)
                 column += width
-            } else if ch == " " {
+            } else if ch == " " || ch == ">" || ch == "-" || ch == "+" || ch == "*" || ch == "#"
+                        || ch == "." || ch == ")" || (ch.isASCII && ch.isNumber) {
                 out.append(ch)
                 column += 1
             } else {
@@ -327,8 +330,10 @@ struct BlockParser {
 
         func flush(_ blocks: inout [RawBlock], _ paragraph: inout [String], _ parser: inout BlockParser) {
             guard !paragraph.isEmpty else { return }
-            let remaining = parser.extractReferences(from: paragraph)
-            if !remaining.isEmpty {
+            var remaining = parser.extractReferences(from: paragraph)
+            if let last = remaining.last {
+                // Spaces at the end of a paragraph are not a line break.
+                remaining[remaining.count - 1] = String(last.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed())
                 blocks.append(.paragraph(remaining.joined(separator: "\n")))
             }
             paragraph.removeAll()
@@ -391,12 +396,16 @@ struct BlockParser {
                 flush(&blocks, &paragraph, &self)
                 i += 1
                 var codeLines: [String] = []
+                var closed = false
                 while i < lines.endIndex {
                     let l = lines[i]
-                    if fence.isClosing(l) { i += 1; break }
+                    if fence.isClosing(l) { i += 1; closed = true; break }
                     codeLines.append(String(l.droppingLeadingSpaces(min(indent, l.leadingSpaces))))
                     i += 1
                 }
+                // A fence left open runs to the end, where the text's final line break leaves an
+                // empty last line that isn't part of the code.
+                if !closed, codeLines.last == "" { codeLines.removeLast() }
                 blocks.append(.code(language: fence.language, code: codeLines.joined(separator: "\n")))
                 continue
             }
@@ -519,6 +528,7 @@ struct BlockParser {
                 flush(&blocks, &paragraph, &self)
                 var quoteLines: [String] = []
                 var lastWasParagraphText = false
+                var quoteFence: Fence?
                 while i < lines.endIndex {
                     let l = lines[i]
                     let lIndent = l.leadingSpaces
@@ -526,11 +536,25 @@ struct BlockParser {
                     if lIndent < 4, lt.hasPrefix(">") {
                         var content = lt.dropFirst()
                         if content.first == " " { content = content.dropFirst() }
-                        quoteLines.append(String(content))
-                        lastWasParagraphText = !String(content).isBlankLine
+                        let text = String(content)
+                        quoteLines.append(text)
+                        // Only a paragraph can be continued lazily: not code, and not inside a fence.
+                        if let fence = quoteFence {
+                            if fence.isClosing(text) { quoteFence = nil }
+                            lastWasParagraphText = false
+                        } else if text.isBlankLine {
+                            lastWasParagraphText = false
+                        } else if text.leadingSpaces >= 4 {
+                            // Indented code, unless it continues a paragraph.
+                        } else if let fence = Fence(Substring(text).droppingLeadingSpaces(text.leadingSpaces)) {
+                            quoteFence = fence
+                            lastWasParagraphText = false
+                        } else {
+                            lastWasParagraphText = true
+                        }
                         i += 1
                     } else if lastWasParagraphText, !l.isBlankLine, !Self.startsBlock(l) {
-                        quoteLines.append(l)  // lazy continuation
+                        quoteLines.append(Self.lazyContinuation(l))
                         i += 1
                     } else {
                         break
@@ -742,9 +766,18 @@ struct BlockParser {
             let contentIndent = indent + marker.contentOffset
             var itemLines: [String] = [String(trimmed.dropFirst(min(marker.contentOffset, trimmed.count)))]
             i += 1
+            // An item whose marker line is empty starts on the next line; if that line is blank,
+            // the item stays empty (an item can begin with at most one blank line).
+            let startsEmpty = itemLines[0].isBlankLine
+            if startsEmpty { itemLines.removeAll() }
+            var emptyItemClosed = false
+            if startsEmpty, i < lines.endIndex, lines[i].isBlankLine {
+                emptyItemClosed = true
+                while i < lines.endIndex, lines[i].isBlankLine { i += 1 }
+            }
             var previousBlank = false
-            var openFence: Fence? = Fence(Substring(itemLines[0]))
-            while i < lines.endIndex {
+            var openFence: Fence? = itemLines.first.flatMap { Fence(Substring($0)) }
+            while !emptyItemClosed, i < lines.endIndex {
                 let l = lines[i]
                 if l.isBlankLine {
                     itemLines.append("")
@@ -768,15 +801,15 @@ struct BlockParser {
                     i += 1
                     continue
                 }
-                if previousBlank { break }
+                if previousBlank || itemLines.isEmpty { break }
                 if !Self.startsBlock(l) {
-                    itemLines.append(String(l.droppingLeadingSpaces(li)))  // lazy continuation
+                    itemLines.append(Self.lazyContinuation(l))
                     i += 1
                     continue
                 }
                 break
             }
-            var trailingBlank = false
+            var trailingBlank = emptyItemClosed
             while itemLines.last?.isBlankLine == true {
                 itemLines.removeLast()
                 trailingBlank = true
@@ -808,23 +841,45 @@ struct BlockParser {
         }
     }
 
+    /// Whether a blank line separates two of the item's own blocks, which makes the list loose.
+    /// Blank lines inside a nested list (between its items, or within one) don't count: they
+    /// make only the nested list loose.
     private static func hasInternalBlankLine(_ lines: [String]) -> Bool {
         var inFence: Fence?
         var sawBlank = false
+        var nested: (marker: ListMarker, contentIndent: Int)?
         for line in lines {
             if let f = inFence {
                 if f.isClosing(line) { inFence = nil }
                 continue
             }
             if line.isBlankLine { sawBlank = true; continue }
+            let indent = line.leadingSpaces
+            let trimmed = line.droppingLeadingSpaces(indent)
+            let marker = indent < 4 ? ListMarker(trimmed) : nil
             if sawBlank {
-                // A blank followed by a nested list only doesn't make the outer list loose in practice,
-                // but CommonMark says it does; follow CommonMark.
-                return true
+                sawBlank = false
+                guard let nested else { return true }
+                let continuesNested = indent >= nested.contentIndent
+                    || (marker.map { $0.isSameType(as: nested.marker) && !isThematicBreak(trimmed) } ?? false)
+                if !continuesNested { return true }
             }
-            inFence = Fence(Substring(line).droppingLeadingSpaces(line.leadingSpaces))
+            if let marker, !isThematicBreak(trimmed) {
+                if nested == nil || indent < nested!.contentIndent { nested = (marker, indent + marker.contentOffset) }
+            }
+            inFence = Fence(trimmed)
         }
         return false
+    }
+
+    /// A lazy continuation line, which can only continue a paragraph. Lines that would read as
+    /// something else when the container's content is parsed (`===` or `--` underlines, or
+    /// indented lines such as `    - e`) are indented so they stay paragraph text.
+    static func lazyContinuation(_ line: String) -> String {
+        let indent = line.leadingSpaces
+        let trimmed = line.droppingLeadingSpaces(indent)
+        if indent >= 4 || setextLevel(trimmed) != nil { return "    " + trimmed }
+        return String(trimmed)
     }
 
     // MARK: Footnote definitions
@@ -867,50 +922,114 @@ struct BlockParser {
 
     // MARK: Link reference definitions
 
-    /// Removes `[label]: destination "title"` lines from the start of a paragraph.
+    /// Removes `[label]: destination "title"` definitions from the start of a paragraph. A
+    /// definition may spread over several lines: the label, destination and title can each wrap.
     mutating func extractReferences(from paragraph: [String]) -> [String] {
-        var lines = paragraph
-        while let first = lines.first, first.hasPrefix("["),
-              let ref = Self.parseReference(first) {
+        var lines = paragraph[...]
+        while lines.first?.hasPrefix("[") == true, let ref = Self.parseReference(lines) {
             let key = Self.normalizeLabel(ref.label)
             if references[key] == nil {
                 references[key] = LinkReference(destination: ref.destination, title: ref.title)
             }
-            lines.removeFirst()
+            lines = lines.dropFirst(ref.lineCount)
         }
-        return lines
+        return Array(lines)
     }
 
     static func normalizeLabel(_ label: String) -> String {
-        label.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        label.folding(options: .caseInsensitive, locale: nil)
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
-    private static func parseReference(_ line: String) -> (label: String, destination: String, title: String?)? {
-        guard let close = line.range(of: "]:") else { return nil }
-        let label = String(line[line.index(after: line.startIndex)..<close.lowerBound])
-        guard !label.isEmpty, !label.contains("]"), !label.hasPrefix("^") else { return nil }
-        let rest = line[close.upperBound...].trimmingCharacters(in: .whitespaces)
-        guard !rest.isEmpty else { return nil }
-        var destination: String
-        var remainder: Substring
-        if rest.hasPrefix("<"), let end = rest.firstIndex(of: ">") {
-            destination = String(rest[rest.index(after: rest.startIndex)..<end])
-            remainder = rest[rest.index(after: end)...]
+    /// The link reference definition at the start of `lines`, and how many lines it takes.
+    static func parseReference(_ lines: ArraySlice<String>) -> (label: String, destination: String, title: String?, lineCount: Int)? {
+        // A definition longer than this many lines is not worth looking for.
+        let text = Array(lines.prefix(64).joined(separator: "\n"))
+        var i = 0
+        func at(_ k: Int) -> Character? { k < text.count ? text[k] : nil }
+        func isEscapable(_ c: Character?) -> Bool { c.map { $0.isASCII && ($0.isPunctuation || $0.isSymbol) } ?? false }
+        /// Skips spaces, tabs and at most one line break. Returns false on a second line break.
+        func skipSpace() -> Bool {
+            var newlines = 0
+            while let c = at(i), c == " " || c == "\t" || c == "\n" {
+                if c == "\n" { newlines += 1 }
+                if newlines > 1 { return false }
+                i += 1
+            }
+            return true
+        }
+        /// Whether only spaces and tabs remain on the line at `k`; returns the end of that line.
+        func lineEnd(from k: Int) -> Int? {
+            var k = k
+            while let c = at(k), c == " " || c == "\t" { k += 1 }
+            return at(k) == nil || at(k) == "\n" ? k : nil
+        }
+
+        guard at(0) == "[" else { return nil }
+        i = 1
+        var label = ""
+        while let c = at(i), c != "]" {
+            if c == "[" { return nil }
+            if c == "\\", isEscapable(at(i + 1)) { label.append(c); label.append(text[i + 1]); i += 2; continue }
+            label.append(c)
+            i += 1
+            if label.count > 999 { return nil }
+        }
+        guard at(i) == "]", at(i + 1) == ":", !label.allSatisfy(\.isWhitespace), !label.hasPrefix("^") else { return nil }
+        i += 2
+        guard skipSpace() else { return nil }
+
+        var destination = ""
+        if at(i) == "<" {
+            i += 1
+            while let c = at(i), c != ">" {
+                if c == "<" || c == "\n" { return nil }
+                if c == "\\", isEscapable(at(i + 1)) { destination.append(c); destination.append(text[i + 1]); i += 2; continue }
+                destination.append(c)
+                i += 1
+            }
+            guard at(i) == ">" else { return nil }
+            i += 1
+            if let c = at(i), c != " ", c != "\t", c != "\n" { return nil }
         } else {
-            let end = rest.firstIndex(where: { $0 == " " }) ?? rest.endIndex
-            destination = String(rest[..<end])
-            remainder = rest[end...]
+            var depth = 0
+            while let c = at(i), c != " ", c != "\t", c != "\n", !(c.asciiValue.map { $0 < 0x20 || $0 == 0x7F } ?? false) {
+                if c == "\\", isEscapable(at(i + 1)) { destination.append(c); destination.append(text[i + 1]); i += 2; continue }
+                if c == "(" { depth += 1 }
+                if c == ")" {
+                    if depth == 0 { break }
+                    depth -= 1
+                }
+                destination.append(c)
+                i += 1
+            }
+            guard !destination.isEmpty, depth == 0 else { return nil }
         }
-        var title: String?
-        let t = remainder.trimmingCharacters(in: .whitespaces)
-        if t.count >= 2, let f = t.first, let l = t.last,
-           (f == "\"" && l == "\"") || (f == "'" && l == "'") || (f == "(" && l == ")") {
-            title = String(t.dropFirst().dropLast())
-        } else if !t.isEmpty {
-            return nil
+        let afterDestination = i
+
+        func result(title: String?, end: Int) -> (String, String, String?, Int) {
+            let lineCount = text[..<end].filter { $0 == "\n" }.count + 1
+            return (label, Entities.unescapeAndDecode(destination), title.map(Entities.unescapeAndDecode), lineCount)
         }
-        destination = destination.trimmingCharacters(in: .whitespaces)
-        return (label, destination, title)
+
+        // A title, separated from the destination by whitespace, may follow on the same line or the next.
+        if skipSpace(), i > afterDestination, let open = at(i), open == "\"" || open == "'" || open == "(" {
+            let close: Character = open == "(" ? ")" : open
+            i += 1
+            var title = ""
+            var closed = false
+            while let c = at(i) {
+                if c == close { closed = true; i += 1; break }
+                if open == "(" && c == "(" { break }
+                if c == "\\", isEscapable(at(i + 1)) { title.append(c); title.append(text[i + 1]); i += 2; continue }
+                title.append(c)
+                i += 1
+            }
+            if closed, let end = lineEnd(from: i) { return result(title: title, end: end) }
+        }
+        // No valid title: the definition ends with the destination, if nothing else is on its line.
+        guard let end = lineEnd(from: afterDestination) else { return nil }
+        return result(title: nil, end: end)
     }
 
     // MARK: Line classification
@@ -1068,7 +1187,8 @@ struct Fence {
         if f == "`", info.contains("`") { return nil }
         character = f
         length = run
-        let word = info.split(whereSeparator: { $0 == " " || $0 == "{" || $0 == "," }).first.map(String.init)
+        let word = Entities.unescapeAndDecode(info)
+            .split(whereSeparator: { $0 == " " || $0 == "{" || $0 == "," }).first.map(String.init)
         language = word.map { $0.lowercased() }.flatMap { $0.isEmpty ? nil : $0 }
     }
 

@@ -129,8 +129,10 @@ struct InlineParser: Sendable {
                 case "<": handleAngle()
                 case "&": handleEntity()
                 case "\n": handleNewline()
-                case "h", "w", "H", "W":
+                case "h", "w", "f", "H", "W", "F":
                     if !handleBareURL() { pendingText.append(c); pos += 1 }
+                case "@":
+                    if !handleBareEmail() { pendingText.append(c); pos += 1 }
                 default:
                     pendingText.append(c)
                     pos += 1
@@ -239,7 +241,7 @@ struct InlineParser: Sendable {
             case "^": count == 1
             default: true
             }
-            if !valid {
+            if !valid || (c == "_" && isInsideEmailAddress(from: pos)) {
                 pendingText += String(repeating: c, count: count)
                 return
             }
@@ -403,13 +405,18 @@ struct InlineParser: Sendable {
 
         func parseInlineLink(from start: Int) -> (destination: String, title: String?, end: Int)? {
             var i = start
-            func skipWS() { while i < chars.count, chars[i].isWhitespace { i += 1 } }
+            // Only ASCII spaces, tabs and line breaks separate a destination and title (not U+00A0).
+            func skipWS() { while i < chars.count, chars[i] == " " || chars[i] == "\t" || chars[i] == "\n" { i += 1 } }
             skipWS()
             var dest = ""
+            // Escapes and entities are kept as written here and resolved once at the end.
             if char(at: i) == "<" {
                 i += 1
                 while i < chars.count, chars[i] != ">" {
-                    if chars[i] == "\n" { return nil }
+                    if chars[i] == "\n" || chars[i] == "<" { return nil }
+                    if chars[i] == "\\", let n = char(at: i + 1), n.isASCII, n.isPunctuation || n.isSymbol {
+                        dest.append(chars[i]); dest.append(n); i += 2; continue
+                    }
                     dest.append(chars[i]); i += 1
                 }
                 guard char(at: i) == ">" else { return nil }
@@ -418,8 +425,10 @@ struct InlineParser: Sendable {
                 var depth = 0
                 while i < chars.count {
                     let c = chars[i]
-                    if c.isWhitespace { break }
-                    if c == "\\", let n = char(at: i + 1), n.isPunctuation { dest.append(n); i += 2; continue }
+                    if c == " " || c == "\t" || c == "\n" || (c.asciiValue.map { $0 < 0x20 || $0 == 0x7F } ?? false) { break }
+                    if c == "\\", let n = char(at: i + 1), n.isASCII, n.isPunctuation || n.isSymbol {
+                        dest.append(c); dest.append(n); i += 2; continue
+                    }
                     if c == "(" { depth += 1 }
                     if c == ")" {
                         if depth == 0 { break }
@@ -436,7 +445,9 @@ struct InlineParser: Sendable {
                 var t = ""
                 while i < chars.count, chars[i] != close {
                     if t.count > 4096 { return nil }   // keeps unclosed titles from scanning the whole paragraph
-                    if chars[i] == "\\", let n = char(at: i + 1), n == close { t.append(n); i += 2; continue }
+                    if chars[i] == "\\", let n = char(at: i + 1), n.isASCII, n.isPunctuation || n.isSymbol {
+                        t.append(chars[i]); t.append(n); i += 2; continue
+                    }
                     t.append(chars[i]); i += 1
                 }
                 guard char(at: i) == close else { return nil }
@@ -445,7 +456,7 @@ struct InlineParser: Sendable {
                 skipWS()
             }
             guard char(at: i) == ")" else { return nil }
-            return (Entities.decode(dest), title.map(Entities.decode), i + 1)
+            return (Entities.unescapeAndDecode(dest), title.map(Entities.unescapeAndDecode), i + 1)
         }
 
         mutating func handleAngle() {
@@ -459,7 +470,7 @@ struct InlineParser: Sendable {
                         pos = close + 1
                         return
                     }
-                    if inner.contains("@"), inner.contains("."), !inner.contains("/") {
+                    if Self.isEmailAutolink(inner) {
                         append(.link(destination: "mailto:" + inner, title: nil, content: [.text(inner)]))
                         pos = close + 1
                         return
@@ -578,11 +589,59 @@ struct InlineParser: Sendable {
             return false
         }
 
-        /// GFM extended autolinks: `https://…`, `http://…`, `www.…`.
+        /// `<user@example.com>`: the email address form CommonMark accepts between angle brackets.
+        static func isEmailAutolink(_ text: String) -> Bool {
+            guard let at = text.firstIndex(of: "@") else { return false }
+            let local = text[..<at]
+            let domain = text[text.index(after: at)...]
+            let localChars = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.!#$%&'*+/=?^_`{|}~-")
+            guard !local.isEmpty, local.allSatisfy(localChars.contains) else { return false }
+            let labels = domain.split(separator: ".", omittingEmptySubsequences: false)
+            return !domain.isEmpty && labels.allSatisfy { label in
+                guard (1...63).contains(label.count), label.first != "-", label.last != "-" else { return false }
+                return label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+            }
+        }
+
+        /// Whether the text from `start` continues an email address's local part up to its `@`,
+        /// so an `_` there (`first_last@example.com`) is part of the address, not emphasis.
+        func isInsideEmailAddress(from start: Int) -> Bool {
+            var i = start
+            while i < chars.count, i - start < 64, chars[i].isASCII,
+                  chars[i].isLetter || chars[i].isNumber || ".-_+".contains(chars[i]) { i += 1 }
+            guard char(at: i) == "@", let next = char(at: i + 1) else { return false }
+            return next.isASCII && (next.isLetter || next.isNumber)
+        }
+
+        /// GFM extended email autolinks: `user@example.com` in text. Called at the `@`; the
+        /// local part is already in `pendingText`.
+        mutating func handleBareEmail() -> Bool {
+            func isLocal(_ c: Character) -> Bool { c.isASCII && (c.isLetter || c.isNumber || ".-_+".contains(c)) }
+            let local = String(pendingText.reversed().prefix(while: isLocal).reversed())
+            guard !local.isEmpty, local.count <= 64 else { return false }
+            var i = pos + 1
+            var sawDot = false
+            while i < chars.count, i - pos <= 255, chars[i].isASCII,
+                  chars[i].isLetter || chars[i].isNumber || "-_.".contains(chars[i]) {
+                if chars[i] == "." { sawDot = true }
+                i += 1
+            }
+            var domain = String(chars[(pos + 1)..<i])
+            while domain.hasSuffix(".") { domain.removeLast() }
+            guard sawDot, domain.contains("."), let last = domain.last, last != "-", last != "_",
+                  !domain.hasPrefix(".") else { return false }
+            pendingText.removeLast(local.count)
+            let address = local + "@" + domain
+            append(.link(destination: "mailto:" + address, title: nil, content: [.text(address)]))
+            pos += 1 + domain.count
+            return true
+        }
+
+        /// GFM extended autolinks: `https://…`, `http://…`, `ftp://…`, `www.…`.
         mutating func handleBareURL() -> Bool {
             if let prev = char(at: pos - 1), prev.isLetter || prev.isNumber || prev == "/" { return false }
             let rest = String(chars[pos..<min(chars.count, pos + 8)]).lowercased()
-            let hasScheme = rest.hasPrefix("https://") || rest.hasPrefix("http://")
+            let hasScheme = rest.hasPrefix("https://") || rest.hasPrefix("http://") || rest.hasPrefix("ftp://")
             guard hasScheme || rest.hasPrefix("www.") else { return false }
             // Inside an open `[`, the URL ends at `]` so `[https://x](https://x)` stays a link.
             let insideBracket = openImageBrackets > 0 || (openBrackets.last.map { $0 >= inactiveBelow } ?? false)
@@ -591,7 +650,11 @@ struct InlineParser: Sendable {
             var url = String(chars[pos..<i])
             // Trim trailing punctuation and unbalanced closing parens.
             while let last = url.last {
-                if "?!.,:*_~'\";".contains(last) {
+                if last == ";", let amp = url.lastIndex(of: "&"),
+                   url[url.index(after: amp)..<url.index(before: url.endIndex)].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+                   url.index(after: amp) < url.index(before: url.endIndex) {
+                    url.removeSubrange(amp...)  // `&hl;` looks like an entity, so it isn't part of the URL
+                } else if "?!.,:*_~'\";".contains(last) {
                     url.removeLast()
                 } else if last == ")" && url.filter({ $0 == ")" }).count > url.filter({ $0 == "(" }).count {
                     url.removeLast()

@@ -121,9 +121,10 @@ cd Packages/MarkdownCore && swift test
 
 They include the [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/) spec examples and the
 [GFM](https://github.github.com/gfm/) extension examples (tables, task lists, strikethrough,
-autolinks). Currently 546 of 652 CommonMark examples and 18 of 23 GFM examples match; the rest
-(mostly raw HTML, which is drawn natively, and a few link-definition and list edge cases) are
-listed in `Tests/MarkdownCoreTests/Spec/*-known-failures.txt`. The tests fail when a passing
+autolinks). Currently 581 of 652 CommonMark examples and all 23 GFM examples match. The rest are
+listed in `Tests/MarkdownCoreTests/Spec/*-known-failures.txt`: mostly raw HTML, which is drawn
+natively instead of passed through, plus places where GitHub's autolinks and `[[wiki links]]`
+deliberately read text that plain CommonMark leaves alone. The tests fail when a passing
 example breaks, or when a listed one starts passing. After an intended change, rewrite the lists
 and review the diff:
 

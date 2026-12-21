@@ -40,8 +40,9 @@ struct SpecHTMLRenderer {
             cr()
             out += "<pre><code"
             if let language, !language.isEmpty { out += " class=\"language-\(Self.escape(language))\"" }
+            // The parser keeps code without its final line break; cmark ends every line with one.
             out += ">" + Self.escape(code)
-            if !code.isEmpty, !code.hasSuffix("\n") { out += "\n" }
+            if !code.isEmpty { out += "\n" }
             out += "</code></pre>\n"
         case .blockQuote(let blocks, let callout):
             cr()

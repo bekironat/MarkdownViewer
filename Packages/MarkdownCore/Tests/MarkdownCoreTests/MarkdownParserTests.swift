@@ -235,3 +235,49 @@ struct SampleDocumentTests {
         return out
     }
 }
+
+/// Behaviour behind spec fixes that the spec examples don't show directly.
+@Suite("Spec fixes")
+struct SpecFixTests {
+    @Test func unclosedFenceHasNoTrailingEmptyLine() {
+        let doc = MarkdownParser.parse("```swift\nlet a = 1\n")
+        #expect(doc.blocks == [.codeBlock(language: "swift", code: "let a = 1")])
+    }
+
+    @Test func emptyListItemsKeepListTight() {
+        let doc = MarkdownParser.parse("- one\n-\n- three\n")
+        guard case .list(let list) = doc.blocks.first else { Issue.record("not a list"); return }
+        #expect(list.tight)
+        #expect(list.items.count == 3)
+        #expect(list.items[1].blocks.isEmpty)
+    }
+
+    @Test func multiLineReferenceDefinition() {
+        let doc = MarkdownParser.parse("[docs]:\n  https://example.com/docs\n  \"The docs\"\n\nSee [docs].\n")
+        #expect(doc.blocks == [.paragraph([
+            .text("See "),
+            .link(destination: "https://example.com/docs", title: "The docs", content: [.text("docs")]),
+            .text("."),
+        ])])
+    }
+
+    @Test func bareEmailWithUnderscoreIsOneLink() {
+        let doc = MarkdownParser.parse("Mail first_last@example.com today.")
+        #expect(doc.blocks == [.paragraph([
+            .text("Mail "),
+            .link(destination: "mailto:first_last@example.com", title: nil, content: [.text("first_last@example.com")]),
+            .text(" today."),
+        ])])
+    }
+
+    @Test func underscoresAwayFromEmailStillEmphasize() {
+        let doc = MarkdownParser.parse("_word_ and a@b.co")
+        guard case .paragraph(let inlines) = doc.blocks.first else { Issue.record("not a paragraph"); return }
+        #expect(inlines.first == .emphasis([.text("word")]))
+    }
+
+    @Test func trailingSpacesAreNotKept() {
+        let doc = MarkdownParser.parse("Text   \n")
+        #expect(doc.blocks == [.paragraph([.text("Text")])])
+    }
+}

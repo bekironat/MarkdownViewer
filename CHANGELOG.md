@@ -15,6 +15,22 @@ Changes to the MarkdownCore and MarkdownRendering libraries. Versions follow
   `unreal`, `ue` and `ue5` fences use C++.
 - C# shows PascalCase method calls (`Update()`, `GetComponent<Rigidbody>()`) as functions rather
   than types; `new Vector3(…)` still shows the type.
+- Closer to the CommonMark and GFM specs (581 of 652 CommonMark examples and all 23 GFM
+  extension examples match, up from 546 and 18):
+  - Lists with an empty item (`- a`, `-`, `- b`) stay tight, and an item can start on the line
+    after its marker. Blank lines inside a nested list no longer make the outer list loose.
+  - Link reference definitions can spread over several lines, and their labels, destinations
+    and titles take backslash escapes and entities. Labels match with full Unicode case folding.
+  - Backslash escapes work in inline link titles, and a non-breaking space no longer ends a link
+    destination.
+  - Tabs after `#`, `>` and list markers count as spaces.
+  - Spaces at the end of a paragraph are dropped instead of shown.
+  - Lazy continuation lines in quotes and lists stay paragraph text (`===` no longer makes a
+    heading there, and a quote doesn't swallow lines after its code).
+  - A code fence that is never closed no longer ends with an extra empty line.
+  - Code fence info strings take escapes and entities.
+  - GFM email autolinks (`user@example.com`), `ftp://` autolinks, and bare URLs no longer take
+    a trailing `&entity;`.
 
 ### Project
 
