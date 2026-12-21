@@ -136,3 +136,10 @@ cd Packages/MarkdownRendering && SNAPSHOT_RECORD=1 swift test --filter SnapshotT
 `swift test` in the repository root runs both packages' tests.
 
 To run on a device, set your team under *Signing & Capabilities* (or set `DEVELOPMENT_TEAM` in `project.yml`).
+
+
+## License
+
+Copyright (C) 2026 bekironat
+
+MarkdownViewer is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 (GPL-3.0). If you distribute a modified version, you must release its source code under the same license. See [LICENSE](LICENSE) for the full text. Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
