@@ -60,6 +60,7 @@ App/Sources/               SwiftUI app
 project.yml                XcodeGen spec (MarkdownViewer.xcodeproj is generated from it)
 Package.swift              Exposes both libraries so other apps can depend on this repository
 scripts/check-api.sh       Checks the public API for breaking changes against a release tag
+.github/workflows/ci.yml   Tests, iOS build and API check on every push and pull request
 ```
 
 ## Using the Libraries in Another App
@@ -118,6 +119,18 @@ Run the engine tests (they also parse your cheatsheets if they're at their usual
 cd Packages/MarkdownCore && swift test
 ```
 
+They include the [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/) spec examples and the
+[GFM](https://github.github.com/gfm/) extension examples (tables, task lists, strikethrough,
+autolinks). Currently 546 of 652 CommonMark examples and 18 of 23 GFM examples match; the rest
+(mostly raw HTML, which is drawn natively, and a few link-definition and list edge cases) are
+listed in `Tests/MarkdownCoreTests/Spec/*-known-failures.txt`. The tests fail when a passing
+example breaks, or when a listed one starts passing. After an intended change, rewrite the lists
+and review the diff:
+
+```bash
+cd Packages/MarkdownCore && SPEC_RECORD=1 swift test --filter SpecTests
+```
+
 Run the rendering tests (macOS). They include snapshot tests that draw each kind of block and
 compare it with the reference images in `Tests/MarkdownRenderingTests/__Snapshots__`:
 
@@ -134,6 +147,9 @@ cd Packages/MarkdownRendering && SNAPSHOT_RECORD=1 swift test --filter SnapshotT
 ```
 
 `swift test` in the repository root runs both packages' tests.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the tests except the snapshots, builds the app
+for the iOS Simulator and runs `scripts/check-api.sh` on every push to `main` and every pull request.
 
 To run on a device, set your team under *Signing & Capabilities* (or set `DEVELOPMENT_TEAM` in `project.yml`).
 

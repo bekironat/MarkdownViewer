@@ -26,3 +26,14 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+The spec examples in `Packages/MarkdownCore/Tests/MarkdownCoreTests/Spec/` are used only by the tests:
+
+- `commonmark-0.31.2.json` is `spec.json` from the [CommonMark Spec](https://spec.commonmark.org/0.31.2/),
+  version 0.31.2, Copyright (C) John MacFarlane.
+- `gfm-0.29-extensions.json` holds the table, task list, strikethrough and autolink examples taken from
+  `test/spec.txt` in [github/cmark-gfm](https://github.com/github/cmark-gfm) (the
+  [GitHub Flavored Markdown Spec](https://github.github.com/gfm/), version 0.29-gfm), converted to JSON.
+
+Both are licensed under the [Creative Commons Attribution-ShareAlike 4.0 International License](https://creativecommons.org/licenses/by-sa/4.0/)
+(CC BY-SA 4.0).

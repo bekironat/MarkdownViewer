@@ -1,0 +1,7 @@
+# GFM 0.29 extensions examples the parser is known not to match, with their spec section.
+# Rewrite with: SPEC_RECORD=1 swift test --filter SpecTests
+626  # Autolinks (extension)
+628  # Autolinks (extension)
+629  # Autolinks (extension)
+630  # Autolinks (extension)
+631  # Autolinks (extension)

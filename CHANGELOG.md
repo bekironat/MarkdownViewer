@@ -16,6 +16,12 @@ Changes to the MarkdownCore and MarkdownRendering libraries. Versions follow
 - C# shows PascalCase method calls (`Update()`, `GetComponent<Rigidbody>()`) as functions rather
   than types; `new Vector3(…)` still shows the type.
 
+### Project
+
+- The CommonMark 0.31.2 spec examples and the GFM extension examples run as tests, with the
+  examples that don't match yet listed so regressions are caught.
+- Continuous integration on GitHub Actions: tests, an iOS Simulator build and the API check.
+
 ## 1.0.0 – 2026-12-10
 
 The first tagged release. Everything below is new.

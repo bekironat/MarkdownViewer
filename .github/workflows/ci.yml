@@ -1,0 +1,56 @@
+# Runs on every push to main and every pull request:
+#   test   - both packages' tests on macOS, including the CommonMark and GFM spec tests
+#   ios    - builds the app (and with it both libraries) for the iOS Simulator
+#   api    - checks that the public API still builds against the latest release tag
+#
+# Snapshot tests are skipped here: their reference images depend on the fonts of the Mac that
+# recorded them, so they are only run locally (see the README).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: swift --version
+      - name: Test MarkdownCore and MarkdownRendering
+        run: swift test --skip SnapshotTests
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Build the app for the iOS Simulator
+        run: >
+          xcodebuild build
+          -project MarkdownViewer.xcodeproj
+          -scheme MarkdownViewer
+          -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO
+
+  api:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the API check needs the release tags
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Check the public API against the latest release
+        run: scripts/check-api.sh
