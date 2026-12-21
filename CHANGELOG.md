@@ -3,7 +3,7 @@
 Changes to the MarkdownCore and MarkdownRendering libraries. Versions follow
 [semantic versioning](https://semver.org); see *Versions* in the README.
 
-## Unreleased
+## 1.1.0 – 2026-12-21
 
 ### MarkdownCore
 

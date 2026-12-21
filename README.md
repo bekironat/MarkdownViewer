@@ -69,7 +69,7 @@ Add this repository with Swift Package Manager (*File › Add Package Dependenci
 in `Package.swift`) and choose the products you need:
 
 ```swift
-.package(url: "https://github.com/bekironat/MarkdownViewer", from: "1.0.0"),
+.package(url: "https://github.com/bekironat/MarkdownViewer", from: "1.1.0"),
 
 .product(name: "MarkdownCore", package: "MarkdownViewer"),       // parser only, no UI
 .product(name: "MarkdownRendering", package: "MarkdownViewer"),  // SwiftUI views
