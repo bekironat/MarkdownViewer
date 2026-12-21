@@ -59,7 +59,10 @@ public struct SequenceLayout: Sendable {
         let actorExtra: CGFloat = parts.contains(where: \.isActor) ? 34 : 0
 
         // Minimum gap between adjacent lifelines.
-        var gaps: [CGFloat] = (0..<max(0, parts.count - 1)).map { (boxWidths[$0] + boxWidths[$0 + 1]) / 2 + 36 }
+        var gaps: [CGFloat] = (0..<max(0, parts.count - 1)).map { (i: Int) -> CGFloat in
+            let pair: CGFloat = boxWidths[i] + boxWidths[i + 1]
+            return pair / 2 + 36
+        }
         var selfSpace = Array(repeating: CGFloat(0), count: parts.count)
         func require(_ a: Int, _ b: Int, _ width: CGFloat) {
             let lo = min(a, b), hi = max(a, b)
