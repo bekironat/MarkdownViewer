@@ -5,6 +5,8 @@
 #
 # Snapshot tests are skipped here: their reference images depend on the fonts of the Mac that
 # recorded them, so they are only run locally (see the README).
+#
+# The jobs use the xcode-27 image because macos-latest only has Xcode 26.
 name: CI
 
 on:
@@ -18,7 +20,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -29,7 +31,7 @@ jobs:
         run: swift test --skip SnapshotTests
 
   ios:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -44,7 +46,7 @@ jobs:
           CODE_SIGNING_ALLOWED=NO
 
   api:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
         with:

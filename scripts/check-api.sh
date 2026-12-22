@@ -22,5 +22,5 @@ if [ -s "$allowlist" ]; then
     set -- "$@" --breakage-allowlist-path "$allowlist"
 fi
 
-echo "Comparing the public API with $baseline…"
+echo "Comparing the public API with ${baseline}…"
 "$@"

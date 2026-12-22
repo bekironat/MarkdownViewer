@@ -177,9 +177,7 @@ struct ReaderView: View {
             Menu {
                 Button { settings.decreaseText() } label: { Label("Smaller Text", systemImage: "textformat.size.smaller") }
                 Button { settings.increaseText() } label: { Label("Larger Text", systemImage: "textformat.size.larger") }
-                @Bindable var settings = settings
-                Toggle(isOn: $settings.wrapCode) { Label("Wrap Code", systemImage: "text.word.spacing") }
-                Toggle(isOn: $settings.showLineNumbers) { Label("Line Numbers", systemImage: "list.number") }
+                codeToggles
                 Divider()
                 Button { jump(to: 0, recordHistory: true) } label: { Label("Go to Top", systemImage: "arrow.up.to.line") }
                 Button { showSelectableText = true } label: { Label("Select Text", systemImage: "selection.pin.in.out") }
@@ -205,6 +203,14 @@ struct ReaderView: View {
             .accessibilityLabel("Table of contents")
             .disabled(model.document.outline.isEmpty)
         }
+    }
+
+    /// Separate from the menu because Xcode 26 rejects a `@Bindable` declared partway through it.
+    @ViewBuilder
+    private var codeToggles: some View {
+        @Bindable var settings = settings
+        Toggle(isOn: $settings.wrapCode) { Label("Wrap Code", systemImage: "text.word.spacing") }
+        Toggle(isOn: $settings.showLineNumbers) { Label("Line Numbers", systemImage: "list.number") }
     }
 
     @ViewBuilder
