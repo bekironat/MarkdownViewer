@@ -3,6 +3,23 @@
 Changes to the MarkdownCore and MarkdownRendering libraries. Versions follow
 [semantic versioning](https://semver.org); see *Versions* in the README.
 
+## Unreleased
+
+### MarkdownCore
+
+- HTML export: `MarkdownDocument.html(options:)` gives a fragment and `htmlPage(…)` a complete page
+  with a light and dark stylesheet. The output is safe for any Markdown: everything is escaped,
+  links that could run a script become text, and only bare formatting tags are kept from the
+  document's HTML. `HTMLOptions` sets the address relative links resolve from, code highlighting
+  and a prefix for `id`s. Math and Mermaid are written as source, in the form KaTeX, MathJax and
+  Mermaid look for.
+- `RemoteMarkdown.resolve` no longer escapes a relative link twice, so `my%20file.md` and images
+  with `%20` in their name load in documents from the web.
+
+### Project
+
+- The spec examples now check the public HTML export instead of a writer of the tests' own.
+
 ## 1.1.0 – 2026-12-21
 
 ### MarkdownCore

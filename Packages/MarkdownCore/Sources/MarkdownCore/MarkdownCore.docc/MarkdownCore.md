@@ -37,6 +37,11 @@ To draw documents in SwiftUI, use the MarkdownRendering library.
 - <doc:StreamingMarkdown>
 - ``MarkdownStream``
 
+### HTML
+
+- <doc:ExportingHTML>
+- ``HTMLOptions``
+
 ### Blocks
 
 - ``MarkdownBlock``

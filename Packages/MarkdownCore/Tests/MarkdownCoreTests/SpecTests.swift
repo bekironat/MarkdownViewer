@@ -50,7 +50,7 @@ struct SpecTests {
 
         var failing: [Example] = []
         for example in examples {
-            let actual = SpecHTMLRenderer.render(MarkdownParser.parse(example.markdown, options: options))
+            let actual = Self.html(example.markdown, options: options)
             if normalizeSpecHTML(actual) != normalizeSpecHTML(adjustExpected(example.html)) { failing.append(example) }
         }
         let failingNumbers = Set(failing.map(\.example))
@@ -63,7 +63,7 @@ struct SpecTests {
             return
         }
         for example in failing where !known.contains(example.example) {
-            let actual = SpecHTMLRenderer.render(MarkdownParser.parse(example.markdown, options: options))
+            let actual = Self.html(example.markdown, options: options)
             Issue.record("""
             \(name) example \(example.example) (\(example.section)) no longer passes.
             Markdown: \(example.markdown.debugDescription)
@@ -75,6 +75,13 @@ struct SpecTests {
         if !fixed.isEmpty {
             Issue.record("\(name) examples \(fixed.map(String.init).joined(separator: ", ")) now pass: remove them from Spec/\(listFile), or run with SPEC_RECORD=1.")
         }
+    }
+
+    /// The public export, without what it adds to the specs' HTML (heading IDs, code colours, and
+    /// leaving out raw HTML and unsafe links).
+    static func html(_ markdown: String, options: MarkdownParser.Options) -> String {
+        HTMLWriter.write(MarkdownParser.parse(markdown, options: options).blocks,
+                         options: HTMLOptions(highlightsCode: false), mode: .spec)
     }
 
     /// Example numbers, one per line; text after `#` is a comment.
@@ -97,4 +104,14 @@ struct SpecTests {
         }
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
+}
+
+/// Makes two HTML fragments comparable: line breaks between tags and around the output are
+/// ignored, and `<br>`/`<hr>` match their self-closing forms. Everything else must match.
+func normalizeSpecHTML(_ html: String) -> String {
+    var text = html
+    text = text.replacingOccurrences(of: #">\s*\n\s*<"#, with: "><", options: .regularExpression)
+    text = text.replacingOccurrences(of: "<br>", with: "<br />")
+    text = text.replacingOccurrences(of: "<hr>", with: "<hr />")
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
 }

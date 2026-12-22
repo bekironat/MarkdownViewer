@@ -192,6 +192,12 @@ struct ReaderView: View {
                 } else {
                     ShareLink(item: ref.url) { Label("Share File", systemImage: "square.and.arrow.up") }
                 }
+                if case .loaded = model.state {
+                    ShareLink(item: HTMLShare(document: model.document, title: model.title, url: ref.url),
+                              preview: SharePreview(model.title)) {
+                        Label("Share as HTML", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                }
             } label: {
                 Image(systemName: "textformat.size")
             }

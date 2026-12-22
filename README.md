@@ -27,6 +27,7 @@ A fully native Markdown reader. It uses SwiftUI and Swift only: no web views and
 - **Themes**: `MarkdownTheme` sets fonts (body, heading and code designs), colors (text, headings, links, code, syntax kinds, tables, rules, quotes and callouts) and spacing. Apply it with `.markdownTheme(_:)`. `.default` is the reader's own look; `.serif` is a bookish alternative, offered in Settings › Appearance as the Serif font. Sizes follow Dynamic Type.
 - **Custom renderers**: apps that embed MarkdownRendering can draw their own views for chosen code-block languages, such as `.markdownCodeBlockRenderer(for: "chart") { block in ChartView(csv: block.code) }`, or replace any block with `.markdownBlockRenderer { block in … }` (return nil to keep the built-in view; `DefaultBlockView` wraps it). Renderers reach blocks nested in lists, quotes and `<details>`. Links go through SwiftUI's `openURL` environment as usual.
 - **Selecting text**: *Select Text* in the reader's menu opens the whole document as one text, so a selection can run across headings, paragraphs, lists, code and tables. `SelectableMarkdownView` (MarkdownRendering) offers the same view to other apps.
+- **HTML export**: `document.html()` (MarkdownCore) gives a safe HTML fragment and `document.htmlPage()` a complete page with a light and dark stylesheet. In the reader, *Share as HTML* sends the page as a file. Math and Mermaid diagrams are exported as their source, ready for KaTeX and Mermaid.
 - **Navigation**:
   - The table of contents opens as a side column on iPad and a sheet on iPhone. You can filter it and choose how many heading levels it shows.
   - Heading anchors match GitHub's, so links like `[x](#2-variables--constants)` work.
@@ -96,10 +97,17 @@ HTML, images become links, no wiki links):
 StreamingMarkdownView(text: reply, options: .untrusted)
 ```
 
+To get HTML instead of views:
+
+```swift
+let fragment = MarkdownParser.parse(text).html()
+let page = MarkdownParser.parse(text).htmlPage(language: "en")
+```
+
 Both libraries support iOS 18 and macOS 15.
 
-**Documentation.** The public API is documented in DocC, with guides for parsing, streaming, theming
-and custom renderers. Build it with *Product › Build Documentation* in Xcode, or:
+**Documentation.** The public API is documented in DocC, with guides for parsing, streaming, HTML
+export, theming and custom renderers. Build it with *Product › Build Documentation* in Xcode, or:
 
 ```bash
 xcodebuild docbuild -project MarkdownViewer.xcodeproj -scheme MarkdownRendering -destination 'generic/platform=iOS'

@@ -63,7 +63,9 @@ public enum RemoteMarkdown {
         let trimmed = destination.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
         if let absolute = URL(string: trimmed), absolute.scheme != nil { return absolute }
-        let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(["#"])) ?? trimmed
+        // Escapes the author already wrote (`my%20file.md`) stay as they are.
+        let encoded = (trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(["#"])) ?? trimmed)
+            .replacing(/%25(?=[0-9A-Fa-f]{2})/, with: "%")
         if trimmed.hasPrefix("/"), !trimmed.hasPrefix("//"), base.host?.lowercased() == "raw.githubusercontent.com" {
             let prefix = base.pathComponents.filter { $0 != "/" }.prefix(3)   // owner, repo, ref
             if prefix.count == 3 {

@@ -41,6 +41,8 @@ struct RemoteMarkdownTests {
         // GitHub treats "/x" as repository-root relative.
         #expect(RemoteMarkdown.resolve("/CONTRIBUTING.md", against: base)?.absoluteString
                 == "https://raw.githubusercontent.com/apple/swift/main/CONTRIBUTING.md")
+        // Escapes already in the link aren't escaped again.
+        #expect(RemoteMarkdown.resolve("My%20Notes.md", against: base) == RemoteMarkdown.resolve("My Notes.md", against: base))
         #expect(RemoteMarkdown.resolve("My Notes.md", against: base)?.absoluteString
                 == "https://raw.githubusercontent.com/apple/swift/main/docs/My%20Notes.md")
     }
