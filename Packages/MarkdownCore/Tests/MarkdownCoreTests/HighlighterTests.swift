@@ -76,6 +76,67 @@ struct HighlighterTests {
         #expect(SyntaxHighlighter.highlight(code, language: "unreal").map(\.text).joined() == code)
     }
 
+    /// The kinds of every occurrence of `word`, in order.
+    func occurrences(of word: String, in code: String) -> [TokenKind] {
+        SyntaxHighlighter.highlight(code, language: "java").flatMap { segment in
+            segment.text.split { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+                .filter { $0 == word }.map { _ in segment.kind }
+        }
+    }
+
+    @Test func javaSealedTypesAndGuards() {
+        let code = """
+            sealed interface Shape permits
+                Circle, Square {}
+            public non-sealed class Square implements Shape {}
+            switch (s) {
+                case Circle c when c.r() > 1 -> 1;
+                case Circle c when (c.r() > 0) -> 2;
+                case Pair(int a, int b) when !(a > b) -> 3;
+                case Circle _ when "x".equals(name) -> 4;
+            }
+            """
+        #expect(occurrences(of: "permits", in: code) == [.keyword])
+        #expect(occurrences(of: "non-sealed", in: code) == [.keyword])
+        #expect(occurrences(of: "when", in: code) == [.keyword, .keyword, .keyword, .keyword])
+        #expect(SyntaxHighlighter.highlight(code, language: "java").map(\.text).joined() == code)
+    }
+
+    @Test func javaModules() {
+        let code = """
+            import module java.net.http;
+            open module com.acme.shop {
+                requires transitive java.sql;
+                exports com.acme.api to com.acme.web;
+                opens com.acme.model;
+                uses com.acme.Plugin;
+                provides com.acme.Plugin with com.acme.Impl;
+            }
+            """
+        for word in ["open", "requires", "transitive", "exports", "to", "opens", "uses", "provides", "with"] {
+            #expect(occurrences(of: word, in: code) == [.keyword], "\(word)")
+        }
+        #expect(occurrences(of: "module", in: code) == [.keyword, .keyword])
+    }
+
+    /// The same words stay ordinary names everywhere else.
+    @Test func javaContextualWordsAsNames() {
+        let code = """
+            // set up
+            when(repo.find(1)).thenReturn(book);
+            Mockito.when(repo.count()).thenReturn(2);
+            return when(x);
+            int permits = 3;
+            var s = new Semaphore(permits);
+            Instant to = from.plus(1), when = to;
+            if (to instanceof Object || value == non - sealed) with(value).open();
+            """
+        for word in ["when", "permits", "to", "value", "with", "open"] {
+            #expect(!occurrences(of: word, in: code).contains(.keyword), "\(word)")
+        }
+        #expect(occurrences(of: "when", in: code).prefix(3) == [.function, .function, .function])
+    }
+
     @Test func gdscript() {
         let code = "class_name Player extends CharacterBody2D\n@export var speed: float = 300.0 # px/s\nfunc _physics_process(delta: float) -> void:\n\tvelocity = Vector2.ZERO\n\tawait get_tree().process_frame\n\tvar s := \"\"\"doc\"\"\""
         let k = kinds(code, "gdscript")

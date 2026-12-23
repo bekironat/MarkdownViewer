@@ -394,6 +394,12 @@ private struct Tokenizer {
         while j < s.count, Self.isIdent(s[j]) || (spec.dashInIdentifiers && s[j] == "-" && at(j + 1).map(Self.isIdent) == true) {
             j += 1
         }
+        // Java's `non-sealed` is the one keyword with a dash.
+        if spec.contextualKeywords.contains("non-sealed"), matches("non-sealed", at: i),
+           !(at(i + 10).map(Self.isIdent) ?? false) {
+            emit(.keyword, from: i, to: i + 10)
+            return true
+        }
         var view = String.UnicodeScalarView()
         view.append(contentsOf: s[i..<j])
         let word = String(view)
@@ -417,6 +423,10 @@ private struct Tokenizer {
             return true
         }
         if spec.keywords.contains(lookup) {
+            emit(.keyword, from: i, to: j)
+            return true
+        }
+        if spec.contextualKeywords.contains(word), isContextualKeyword(word, end: j) {
             emit(.keyword, from: i, to: j)
             return true
         }
@@ -453,6 +463,26 @@ private struct Tokenizer {
         }
         emit(.plain, from: i, to: j)
         return true
+    }
+
+    /// Whether a word of `contextualKeywords` at `i` is used as a keyword: another name follows it
+    /// (`permits Circle`), which is never the case for a variable or method. A guard may also start
+    /// with something else, as in `case Circle c when (c.r() > 1)`; there, the pattern before it
+    /// tells it apart from a call such as Mockito's `when(…)`.
+    func isContextualKeyword(_ word: String, end: Int) -> Bool {
+        let prev = previousNonSpace(before: i)
+        guard prev != "." else { return false }
+        var j = end
+        while let c = at(j), c == " " || c == "\t" || c == "\n" { j += 1 }
+        guard let next = at(j) else { return false }
+        if Self.isIdentStart(next) {
+            return !(matches("instanceof", at: j) && !(at(j + 10).map(Self.isIdent) ?? false))
+        }
+        guard word == "when", "(!\"'-".unicodeScalars.contains(next) || Self.isDigit(next) else { return false }
+        if prev == ")" { return true }
+        let before = previousWord(before: i)
+        guard let first = before.unicodeScalars.first else { return false }
+        return !first.properties.isUppercase && !spec.keywords.contains(before) && !spec.types.contains(before)
     }
 
     /// The identifier just before `k`, skipping spaces (`new` in `new Vector3(…)`).

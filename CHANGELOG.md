@@ -3,6 +3,14 @@
 Changes to the MarkdownCore and MarkdownRendering libraries. Versions follow
 [semantic versioning](https://semver.org); see *Versions* in the README.
 
+## Unreleased
+
+### MarkdownCore
+
+- Java highlighting colours the newer keywords `permits`, `when`, `non-sealed` and `value`, and those of
+  modules (`module`, `requires`, `exports` …). They stay plain where they are ordinary names, as in
+  Mockito's `when(…)`.
+
 ## 1.2.1 – 2026-12-23
 
 ### MarkdownCore

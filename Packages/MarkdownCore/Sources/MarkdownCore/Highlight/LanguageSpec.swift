@@ -5,6 +5,9 @@ struct LanguageSpec: Sendable {
 
     var name: String
     var keywords: Set<String> = []
+    /// Words that are keywords only in certain places and ordinary names elsewhere, such as Java's
+    /// `permits` and `when`. See `Tokenizer.isContextualKeyword`.
+    var contextualKeywords: Set<String> = []
     var types: Set<String> = []
     var literals: Set<String> = []
     /// Words shown as macros, such as Unreal's `UCLASS` and `GENERATED_BODY`.
@@ -166,6 +169,11 @@ struct LanguageSpec: Sendable {
             "extends", "final", "finally", "for", "goto", "if", "implements", "import", "instanceof", "interface", "native",
             "new", "package", "private", "protected", "public", "record", "return", "sealed", "static", "super", "switch",
             "synchronized", "this", "throw", "throws", "transient", "try", "var", "void", "volatile", "while", "yield",
+        ],
+        contextualKeywords: [
+            "permits", "when", "non-sealed", "value",
+            // module-info.java and `import module`
+            "module", "open", "requires", "transitive", "exports", "opens", "to", "uses", "provides", "with",
         ],
         types: ["int", "long", "short", "byte", "double", "float", "boolean", "char", "String", "Object"],
         literals: ["true", "false", "null"],
