@@ -556,35 +556,38 @@ struct HTMLWriter {
     /// still sees the `<` or `"`.
     static func escape(_ text: String) -> String {
         guard text.utf8.contains(where: { $0 == 0x26 || $0 == 0x3C || $0 == 0x3E || $0 == 0x22 }) else { return text }
-        var result = String.UnicodeScalarView()
-        for scalar in text.unicodeScalars {
-            switch scalar {
-            case "&": result.append(contentsOf: "&amp;".unicodeScalars)
-            case "<": result.append(contentsOf: "&lt;".unicodeScalars)
-            case ">": result.append(contentsOf: "&gt;".unicodeScalars)
-            case "\"": result.append(contentsOf: "&quot;".unicodeScalars)
-            default: result.append(scalar)
+        // Bytes are safe here: these four are ASCII, which never appears inside another character's bytes.
+        var result: [UInt8] = []
+        result.reserveCapacity(text.utf8.count + text.utf8.count / 8)
+        for byte in text.utf8 {
+            switch byte {
+            case 0x26: result.append(contentsOf: "&amp;".utf8)
+            case 0x3C: result.append(contentsOf: "&lt;".utf8)
+            case 0x3E: result.append(contentsOf: "&gt;".utf8)
+            case 0x22: result.append(contentsOf: "&quot;".utf8)
+            default: result.append(byte)
             }
         }
-        return String(result)
+        return String(decoding: result, as: UTF8.self)
     }
 
     /// Percent-encodes a URL as cmark's `houdini_escape_href` does: existing `%XX` escapes and
     /// URL punctuation stay, everything else is encoded byte by byte.
     static func percentEncode(_ url: String) -> String {
-        let hex = Array("0123456789ABCDEF".unicodeScalars)
-        var result = String.UnicodeScalarView()
+        let hex = Array("0123456789ABCDEF".utf8)
+        var result: [UInt8] = []
+        result.reserveCapacity(url.utf8.count)
         for byte in url.utf8 {
             switch byte {
-            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A: result.append(Unicode.Scalar(byte))
-            case _ where urlPunctuation.contains(byte): result.append(Unicode.Scalar(byte))
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A: result.append(byte)
+            case _ where urlPunctuation.contains(byte): result.append(byte)
             default:
-                result.append("%")
+                result.append(0x25)
                 result.append(hex[Int(byte >> 4)])
                 result.append(hex[Int(byte & 15)])
             }
         }
-        return String(result)
+        return String(decoding: result, as: UTF8.self)
     }
 
     private static let urlPunctuation = Set("-_.+!*'(),%#@?=;:/&$~".utf8)

@@ -77,9 +77,19 @@ enum HTMLSupport {
         return name.lowercased()
     }
 
+    private static func attributeRegex(_ name: String) -> NSRegularExpression? {
+        try? NSRegularExpression(pattern: "\\b\(name)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", options: [.caseInsensitive])
+    }
+
+    /// Compiling a pattern costs far more than using it, so the attributes looked up per tag are kept.
+    private static let attributeRegexes: [String: NSRegularExpression] = {
+        var regexes: [String: NSRegularExpression] = [:]
+        for name in ["id", "name", "href", "title", "src"] { regexes[name] = attributeRegex(name) }
+        return regexes
+    }()
+
     static func attribute(_ name: String, in tag: String) -> String? {
-        let pattern = "\\b\(name)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        guard let regex = attributeRegexes[name] ?? attributeRegex(name) else { return nil }
         let ns = tag as NSString
         guard let match = regex.firstMatch(in: tag, range: NSRange(location: 0, length: ns.length)) else { return nil }
         for group in 1...3 {
@@ -90,8 +100,10 @@ enum HTMLSupport {
     }
 
     /// Names from `<a id="…">` / `<a name="…">` and `id` attributes on any tag.
+    private static let openingTag = try? NSRegularExpression(pattern: "<[A-Za-z][^>]*>")
+
     static func anchorNames(in html: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: "<[A-Za-z][^>]*>", options: []) else { return [] }
+        guard let regex = openingTag else { return [] }
         let ns = html as NSString
         var names: [String] = []
         for match in regex.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
@@ -134,7 +146,7 @@ enum Entities {
     /// Removes backslash escapes of ASCII punctuation and decodes entities in one pass, as in
     /// link destinations, link titles and code fence info strings. An escaped `\&` stays literal.
     static func unescapeAndDecode(_ text: String) -> String {
-        guard text.contains("\\") else { return decode(text) }
+        guard text.utf8.contains(0x5C) else { return decode(text) }
         var out = ""
         var pending = ""  // text since the last escape, still to be entity-decoded
         var i = text.startIndex
@@ -154,7 +166,7 @@ enum Entities {
     }
 
     static func decode(_ text: String) -> String {
-        guard text.contains("&") else { return text }
+        guard text.utf8.contains(0x26) else { return text }
         var out = ""
         var i = text.startIndex
         while i < text.endIndex {
@@ -176,6 +188,23 @@ enum Entities {
 /// Converts raw blocks into final blocks by running the inline parser on their text.
 struct BlockConverter {
     let inlineParser: InlineParser
+    /// Texts parsed earlier and what they came to, for a caller that converts the same text again
+    /// and again (``MarkdownStream``). Nil keeps nothing.
+    var known: [String: [MarkdownInline]]?
+    /// The texts this converter used; what the next one should know.
+    private(set) var used: [String: [MarkdownInline]] = [:]
+
+    init(inlineParser: InlineParser, known: [String: [MarkdownInline]]? = nil) {
+        self.inlineParser = inlineParser
+        self.known = known
+    }
+
+    private mutating func inlines(_ text: String) -> [MarkdownInline] {
+        guard let known else { return inlineParser.parse(text) }
+        let result = known[text] ?? inlineParser.parse(text)
+        used[text] = result
+        return result
+    }
 
     /// A trailing `{#custom-id}` on a heading (Pandoc / kramdown / PHP Markdown Extra): the title
     /// without it, and the ID.
@@ -198,12 +227,12 @@ struct BlockConverter {
         case .heading(let level, let text):
             if !inlineParser.options.contains(.noExtendedSyntax), let (title, id) = Self.customID(in: text) {
                 slugger.reserve(id)
-                return .heading(level: level, content: inlineParser.parse(title), anchor: id)
+                return .heading(level: level, content: inlines(title), anchor: id)
             }
-            let content = inlineParser.parse(text)
+            let content = inlines(text)
             return .heading(level: level, content: content, anchor: slugger.slug(for: content.plainText))
         case .paragraph(let text):
-            return .paragraph(inlineParser.parse(text))
+            return .paragraph(inlines(text))
         case .code(let language, let code):
             return .codeBlock(language: language, code: code)
         case .quote(let children):
@@ -232,8 +261,8 @@ struct BlockConverter {
         case .table(let alignments, let header, let rows):
             return .table(MarkdownTable(
                 alignments: alignments,
-                header: header.map { inlineParser.parse($0) },
-                rows: rows.map { $0.map { inlineParser.parse($0) } }
+                header: header.map { inlines($0) },
+                rows: rows.map { $0.map { inlines($0) } }
             ))
         case .thematicBreak:
             return .thematicBreak
@@ -241,15 +270,15 @@ struct BlockConverter {
             return .html(html)
         case .definitionList(let items):
             return .definitionList(items.map { item in
-                DefinitionItem(term: inlineParser.parse(item.term),
+                DefinitionItem(term: inlines(item.term),
                                definitions: item.definitions.map { convertBlocks($0, slugger: &slugger) })
             })
         case .admonition(let kind, let title, let collapsible, let isOpen, let children):
-            let heading = title.map { inlineParser.parse($0) } ?? [.text(kind.prefix(1).uppercased() + kind.dropFirst())]
+            let heading = title.map { inlines($0) } ?? [.text(kind.prefix(1).uppercased() + kind.dropFirst())]
             return .admonition(Admonition(kind: kind, title: heading, blocks: convertBlocks(children, slugger: &slugger),
                                           collapsible: collapsible, isOpen: isOpen))
         case .tabs(let tabs, let selected):
-            return .tabs(tabs.map { MarkdownTab(title: inlineParser.parse($0.title), blocks: convertBlocks($0.blocks, slugger: &slugger)) },
+            return .tabs(tabs.map { MarkdownTab(title: inlines($0.title), blocks: convertBlocks($0.blocks, slugger: &slugger)) },
                          selected: selected)
         }
     }

@@ -21,8 +21,14 @@ struct InlineParser: Sendable {
         abbreviationMatcher = abbreviations.matcher()
     }
 
+    /// Whether `other` would read every text the same way.
+    func isEquivalent(to other: InlineParser) -> Bool {
+        options == other.options && footnotes == other.footnotes && references == other.references
+            && abbreviations == other.abbreviations
+    }
+
     func parse(_ text: String) -> [MarkdownInline] {
-        var state = State(chars: Array(text), references: references, footnotes: footnotes, options: options)
+        var state = State(text: text, references: references, footnotes: footnotes, options: options)
         state.run()
         let inlines = state.finish()
         guard let abbreviationMatcher else { return inlines }
@@ -64,6 +70,10 @@ struct InlineParser: Sendable {
 
     fileprivate struct State {
         let chars: [Character]
+        /// `chars` as ASCII bytes, 0 where a character isn't ASCII. Cheaper to test than characters.
+        let codes: [UInt8]
+        /// Whether `codes` holds the whole text, so strings can be made from it directly.
+        let isASCII: Bool
         let references: [String: LinkReference]
         let footnotes: Set<String>
         let options: MarkdownParser.Options
@@ -76,15 +86,40 @@ struct InlineParser: Sendable {
         var openImageBrackets = 0
         /// Link openers (`[`) below this index are inactive: a link can't contain another link.
         var inactiveBelow = 0
+        /// Set once a `<!--` found no `-->` after it: no later one will either.
+        var noCommentEnd = false
 
-        init(chars: [Character], references: [String: LinkReference], footnotes: Set<String>, options: MarkdownParser.Options) {
-            self.chars = chars
+        /// ASCII characters that may mean something; runs of anything else are copied as they are.
+        static let special: [Bool] = {
+            var table = Array(repeating: false, count: 256)
+            for byte in "\\`*_~=+^![]$:<&\nhwfHWF@".utf8 { table[Int(byte)] = true }
+            return table
+        }()
+
+        init(text: String, references: [String: LinkReference], footnotes: Set<String>, options: MarkdownParser.Options) {
+            let bytes = Array(text.utf8)
+            // A carriage return may be half of a `\r\n` character; everything else in ASCII stands alone.
+            isASCII = bytes.allSatisfy { $0 < 0x80 && $0 != 0x0D }
+            if isASCII {
+                codes = bytes
+                chars = bytes.map { Character(Unicode.Scalar($0)) }
+            } else {
+                chars = Array(text)
+                codes = chars.map { $0.utf8.count == 1 ? $0.utf8.first! : 0 }
+            }
             self.references = references
             self.footnotes = footnotes
             self.options = options
         }
 
         var atEnd: Bool { pos >= chars.count }
+        /// The text of `chars[range]`.
+        func string(_ range: Range<Int>) -> String {
+            isASCII ? String(decoding: codes[range], as: UTF8.self) : String(chars[range])
+        }
+
+        func string(_ range: ClosedRange<Int>) -> String { string(range.lowerBound..<range.upperBound + 1) }
+
         func char(at i: Int) -> Character? { i >= 0 && i < chars.count ? chars[i] : nil }
 
         mutating func flushText() {
@@ -100,6 +135,13 @@ struct InlineParser: Sendable {
 
         mutating func run() {
             while !atEnd {
+                var end = pos
+                while end < codes.count, !Self.special[Int(codes[end])] { end += 1 }
+                if end > pos {
+                    pendingText += string(pos..<end)
+                    pos = end
+                    continue
+                }
                 let c = chars[pos]
                 switch c {
                 case "\\": handleBackslash()
@@ -160,10 +202,12 @@ struct InlineParser: Sendable {
         static func wrapHTMLLinks(_ inlines: [MarkdownInline]) -> [MarkdownInline] {
             guard inlines.contains(where: { if case .html(let t) = $0 { return t.lowercased().hasPrefix("<a ") }; return false })
             else { return inlines }
+            // Tags after the last `</a>` have nothing to pair with; looking each time would be quadratic.
+            let lastClose = inlines.lastIndex { if case .html(let t) = $0 { return t.lowercased().hasPrefix("</a") }; return false } ?? -1
             var out: [MarkdownInline] = []
             var i = 0
             while i < inlines.count {
-                if case .html(let tag) = inlines[i], tag.lowercased().hasPrefix("<a "),
+                if i < lastClose, case .html(let tag) = inlines[i], tag.lowercased().hasPrefix("<a "),
                    let href = HTMLSupport.attribute("href", in: tag),
                    let close = inlines[(i + 1)...].firstIndex(where: {
                        if case .html(let t) = $0 { return t.lowercased().hasPrefix("</a") }; return false
@@ -190,7 +234,7 @@ struct InlineParser: Sendable {
                 i += 1
             }
             guard i < chars.count, i > start + 2 else { return nil }
-            let label = Footnote.normalize(String(chars[(start + 2)..<i]))
+            let label = Footnote.normalize(string((start + 2)..<i))
             return footnotes.contains(label) ? (label, i + 1) : nil
         }
 
@@ -223,7 +267,7 @@ struct InlineParser: Sendable {
                     let s = i
                     while i < chars.count, chars[i] == "`" { r += 1; i += 1 }
                     if r == run {
-                        var content = String(chars[pos..<s]).replacingOccurrences(of: "\n", with: " ")
+                        var content = string(pos..<s).replacingOccurrences(of: "\n", with: " ")
                         if content.count >= 2, content.first == " ", content.last == " ",
                            !content.allSatisfy({ $0 == " " }) {
                             content = String(content.dropFirst().dropLast())
@@ -236,7 +280,7 @@ struct InlineParser: Sendable {
                     i += 1
                 }
             }
-            pendingText += String(chars[start..<pos])
+            pendingText += string(start..<pos)
         }
 
         mutating func handleDelimiterRun(_ c: Character) {
@@ -297,7 +341,7 @@ struct InlineParser: Sendable {
             }
             // Reference labels are at most 999 characters; longer text can't be one.
             let labelStart = textStart + (isImage ? 2 : 1)
-            let labelText = pos - labelStart <= 999 ? String(chars[labelStart..<pos]) : nil
+            let labelText = pos - labelStart <= 999 ? string(labelStart..<pos) : nil
             let afterBracket = pos + 1
             var destination: String?
             var title: String?
@@ -309,7 +353,7 @@ struct InlineParser: Sendable {
                 end = inline.end
             } else if char(at: afterBracket) == "[",
                       let close = chars[(afterBracket + 1)...].prefix(1000).firstIndex(of: "]") {
-                let ref = String(chars[(afterBracket + 1)..<close])
+                let ref = string((afterBracket + 1)..<close)
                 if let label = ref.isEmpty ? labelText : ref, let r = references[BlockParser.normalizeLabel(label)] {
                     destination = r.destination; title = r.title; end = close + 1
                 }
@@ -354,7 +398,7 @@ struct InlineParser: Sendable {
         /// the braces stay text, unless every part looks like an attribute.
         func imageAttributes(from open: Int) -> ((width: Double?, height: Double?), Int)? {
             guard let close = chars[(open + 1)...].prefix(200).firstIndex(of: "}") else { return nil }
-            let body = String(chars[(open + 1)..<close])
+            let body = string((open + 1)..<close)
             let parts = body.split(whereSeparator: { $0 == " " || $0 == "\t" })
             guard !parts.isEmpty else { return nil }
             var width: Double?, height: Double?
@@ -386,7 +430,7 @@ struct InlineParser: Sendable {
                 i += 1
             }
             guard i + 1 < chars.count, chars[i] == "]", chars[i + 1] == "]", i > start else { return false }
-            let body = String(chars[start..<i])
+            let body = string(start..<i)
             let parts = body.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
             let target = parts[0].trimmingCharacters(in: .whitespaces)
             let label = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
@@ -439,7 +483,11 @@ struct InlineParser: Sendable {
                     if c == "\\", let n = char(at: i + 1), n.isASCII, n.isPunctuation || n.isSymbol {
                         dest.append(c); dest.append(n); i += 2; continue
                     }
-                    if c == "(" { depth += 1 }
+                    if c == "(" {
+                        depth += 1
+                        // The limit cmark uses. Without one, `[a](b[a](b…` rescans the rest every time.
+                        if depth > 32 { return nil }
+                    }
                     if c == ")" {
                         if depth == 0 { break }
                         depth -= 1
@@ -472,8 +520,8 @@ struct InlineParser: Sendable {
         mutating func handleAngle() {
             // Autolink: <https://…> or <user@example.com>
             if let close = chars[pos...].prefix(2048).firstIndex(of: ">") {
-                let inner = String(chars[(pos + 1)..<close])
-                if !inner.contains(" "), !inner.contains("<"), !inner.isEmpty {
+                let inner = string((pos + 1)..<close)
+                if !inner.utf8.contains(0x20), !inner.utf8.contains(0x3C), !inner.isEmpty {
                     if let colon = inner.firstIndex(of: ":"), inner.distance(from: inner.startIndex, to: colon) >= 2,
                        inner[..<colon].allSatisfy({ $0.isLetter || $0.isNumber || "+.-".contains($0) }) {
                         append(.link(destination: inner, title: nil, content: [.text(inner)]))
@@ -487,14 +535,14 @@ struct InlineParser: Sendable {
                     }
                 }
                 // Inline HTML.
-                let tagText = String(chars[pos...close])
+                let tagText = string(pos...close)
                 if options.contains(.noRawHTML) {
                     // Not HTML: the `<` is text and what follows is parsed as usual.
                     pendingText.append("<")
                     pos += 1
                     return
                 }
-                if tagText.hasPrefix("<!--") {
+                if !noCommentEnd, tagText.hasPrefix("<!--") {
                     var k = pos + 4
                     while k + 2 < chars.count, !(chars[k] == "-" && chars[k + 1] == "-" && chars[k + 2] == ">") { k += 1 }
                     if k + 2 < chars.count {
@@ -502,6 +550,7 @@ struct InlineParser: Sendable {
                         flushText()
                         return
                     }
+                    noCommentEnd = true
                 }
                 if let name = HTMLSupport.tagName(in: Substring(tagText)), HTMLSupport.knownTags.contains(name) {
                     let isClosing = tagText.hasPrefix("</")
@@ -529,7 +578,7 @@ struct InlineParser: Sendable {
 
         mutating func handleEntity() {
             if let semi = chars[pos...].prefix(34).firstIndex(of: ";") {
-                let body = String(chars[(pos + 1)..<semi])
+                let body = string((pos + 1)..<semi)
                 if let decoded = Entities.decode(entity: body) {
                     pendingText += decoded
                     pos = semi + 1
@@ -554,7 +603,7 @@ struct InlineParser: Sendable {
             while i < chars.count, i - pos <= 64, let a = chars[i].asciiValue,
                   (a >= 97 && a <= 122) || (a >= 48 && a <= 57) || a == 95 || a == 43 || a == 45 { i += 1 }
             guard i < chars.count, chars[i] == ":", i > pos + 1,
-                  let emoji = EmojiTable.shortcodes[String(chars[(pos + 1)..<i])] else { return false }
+                  let emoji = EmojiTable.shortcodes[string((pos + 1)..<i)] else { return false }
             pendingText += emoji
             pos = i + 1
             return true
@@ -575,7 +624,7 @@ struct InlineParser: Sendable {
                     while char(at: k) == "`" { r += 1; k += 1 }
                     if r == run {
                         guard char(at: k) == "$" else { return false }
-                        append(.math(String(chars[i..<closeStart]).trimmingCharacters(in: .whitespaces)))
+                        append(.math(string(i..<closeStart).trimmingCharacters(in: .whitespaces)))
                         pos = k + 1
                         return true
                     }
@@ -595,7 +644,7 @@ struct InlineParser: Sendable {
                     } else {
                         guard !chars[k - 1].isWhitespace, !(char(at: k + 1)?.isNumber ?? false) else { return false }
                     }
-                    let latex = String(chars[start..<k]).replacingOccurrences(of: "\n", with: " ")
+                    let latex = string(start..<k).replacingOccurrences(of: "\n", with: " ")
                     append(.math(latex.trimmingCharacters(in: .whitespaces)))
                     pos = k + (display ? 2 : 1)
                     return true
@@ -642,7 +691,7 @@ struct InlineParser: Sendable {
                 if chars[i] == "." { sawDot = true }
                 i += 1
             }
-            var domain = String(chars[(pos + 1)..<i])
+            var domain = string((pos + 1)..<i)
             while domain.hasSuffix(".") { domain.removeLast() }
             guard sawDot, domain.contains("."), let last = domain.last, last != "-", last != "_",
                   !domain.hasPrefix(".") else { return false }
@@ -656,110 +705,122 @@ struct InlineParser: Sendable {
         /// GFM extended autolinks: `https://…`, `http://…`, `ftp://…`, `www.…`.
         mutating func handleBareURL() -> Bool {
             if let prev = char(at: pos - 1), prev.isLetter || prev.isNumber || prev == "/" { return false }
-            let rest = String(chars[pos..<min(chars.count, pos + 8)]).lowercased()
+            let rest = string(pos..<min(chars.count, pos + 8)).lowercased()
             let hasScheme = rest.hasPrefix("https://") || rest.hasPrefix("http://") || rest.hasPrefix("ftp://")
             guard hasScheme || rest.hasPrefix("www.") else { return false }
             // Inside an open `[`, the URL ends at `]` so `[https://x](https://x)` stays a link.
             let insideBracket = openImageBrackets > 0 || (openBrackets.last.map { $0 >= inactiveBelow } ?? false)
             var i = pos
             while i < chars.count, !chars[i].isWhitespace, chars[i] != "<", !(insideBracket && chars[i] == "]") { i += 1 }
-            var url = String(chars[pos..<i])
             // Trim trailing punctuation and unbalanced closing parens.
-            while let last = url.last {
-                if last == ";", let amp = url.lastIndex(of: "&"),
-                   url[url.index(after: amp)..<url.index(before: url.endIndex)].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
-                   url.index(after: amp) < url.index(before: url.endIndex) {
-                    url.removeSubrange(amp...)  // `&hl;` looks like an entity, so it isn't part of the URL
-                } else if "?!.,:*_~'\";".contains(last) {
-                    url.removeLast()
-                } else if last == ")" && url.filter({ $0 == ")" }).count > url.filter({ $0 == "(" }).count {
-                    url.removeLast()
+            var unclosed = 0   // closing parens minus opening ones
+            for k in pos..<i { if chars[k] == ")" { unclosed += 1 } else if chars[k] == "(" { unclosed -= 1 } }
+            while i > pos {
+                let last = chars[i - 1]
+                if last == ";" {
+                    // `&hl;` looks like an entity, so it isn't part of the URL.
+                    var amp = i - 2
+                    while amp > pos, chars[amp].isASCII, chars[amp].isLetter || chars[amp].isNumber { amp -= 1 }
+                    i = amp >= pos && chars[amp] == "&" && amp < i - 2 ? amp : i - 1
+                } else if "?!.,:*_~'\"".contains(last) {
+                    i -= 1
+                } else if last == ")", unclosed > 0 {
+                    unclosed -= 1
+                    i -= 1
                 } else {
                     break
                 }
             }
             let minLength = hasScheme ? (rest.hasPrefix("https") ? 9 : 8) : 5
-            guard url.count >= minLength else { return false }
+            guard i - pos >= minLength else { return false }
+            let url = string(pos..<i)
             append(.link(destination: hasScheme ? url : "https://" + url, title: nil, content: [.text(url)]))
-            pos += url.count
+            pos = i
             return true
         }
 
         // MARK: Emphasis
 
+        /// Pairs up the delimiters in `nodes[bottom...]`.
+        ///
+        /// The nodes are taken off and put back one at a time, so a pair is always wrapped at the end
+        /// of the array. Replacing it in the middle would move everything after it for every pair.
         mutating func processEmphasis(from bottom: Int) {
+            guard bottom < nodes.count else { return }
+            let pending = Array(nodes[bottom...])
+            nodes.removeSubrange(bottom...)
             // CommonMark's "openers bottom": once a closer of some kind found no opener, later closers
             // of that kind needn't look below it again. Keeps the search linear.
             var openersBottom: [Int: Int] = [:]
             // Openers at or below `floor` would wrap content that is already nested too deeply.
             var floor = bottom - 1
-            var closerIndex = bottom
-            while closerIndex < nodes.count {
-                guard case .delimiter(var closer) = nodes[closerIndex], closer.canClose else {
-                    closerIndex += 1
+            for node in pending {
+                guard case .delimiter(var closer) = node, closer.canClose else {
+                    nodes.append(node)
                     continue
                 }
                 let kind = Self.delimiterKind(closer)
-                let limit = max(floor, openersBottom[kind] ?? bottom - 1)
-                var openerIndex = closerIndex - 1
-                var found: Int?
-                while openerIndex > limit {
-                    if case .delimiter(let opener) = nodes[openerIndex], opener.char == closer.char, opener.canOpen {
-                        if closer.char != "*", closer.char != "_" {
-                            if opener.count == closer.count { found = openerIndex; break }
-                        } else {
-                            let oddMatch = (opener.canClose || closer.canOpen)
-                                && (opener.originalCount + closer.originalCount) % 3 == 0
-                                && !(opener.originalCount % 3 == 0 && closer.originalCount % 3 == 0)
-                            if !oddMatch { found = openerIndex; break }
-                        }
+                // One closer can end several openers: `***a***`.
+                while closer.count > 0 {
+                    guard let oi = openerIndex(for: closer, above: max(floor, openersBottom[kind] ?? bottom - 1)),
+                          case .delimiter(var opener) = nodes[oi] else {
+                        openersBottom[kind] = nodes.count - 1
+                        break
                     }
-                    openerIndex -= 1
+                    let inner = Self.mergeText(nodes[(oi + 1)...].map(Self.toInline))
+                    // Pandoc's rule: a superscript holds no spaces, so `2^10 and 3^4` stays text.
+                    if closer.char == "^", inner.isEmpty || inner.plainText.contains(where: \.isWhitespace) {
+                        openersBottom[kind] = nodes.count - 1
+                        break
+                    }
+                    if InlineParser.nestingDepth(inner) >= InlineParser.maxNesting {
+                        floor = max(floor, oi)
+                        break
+                    }
+                    let use: Int
+                    let wrapped: MarkdownInline
+                    if closer.char == "~" {
+                        use = closer.count
+                        wrapped = .strikethrough(inner)
+                    } else if let mark = Self.mark(for: closer.char) {
+                        use = closer.count
+                        wrapped = .mark(mark, inner)
+                    } else if opener.count >= 2 && closer.count >= 2 {
+                        use = 2
+                        wrapped = .strong(inner)
+                    } else {
+                        use = 1
+                        wrapped = .emphasis(inner)
+                    }
+                    opener.count -= use
+                    closer.count -= use
+                    nodes.removeSubrange(oi...)
+                    if opener.count > 0 { nodes.append(.delimiter(opener)) }
+                    nodes.append(.inline(wrapped))
+                    // Nodes between the opener and the closer are gone; bottoms past the opener move to it.
+                    for (key, value) in openersBottom where value > oi { openersBottom[key] = oi }
                 }
-                guard let oi = found, case .delimiter(var opener) = nodes[oi] else {
-                    openersBottom[kind] = closerIndex - 1
-                    closerIndex += 1
-                    continue
-                }
-                let inner = Self.mergeText(nodes[(oi + 1)..<closerIndex].map(Self.toInline))
-                // Pandoc's rule: a superscript holds no spaces, so `2^10 and 3^4` stays text.
-                if closer.char == "^", inner.isEmpty || inner.plainText.contains(where: \.isWhitespace) {
-                    openersBottom[kind] = closerIndex - 1
-                    closerIndex += 1
-                    continue
-                }
-                if InlineParser.nestingDepth(inner) >= InlineParser.maxNesting {
-                    floor = max(floor, oi)
-                    closerIndex += 1
-                    continue
-                }
-                let use: Int
-                let wrap: ([MarkdownInline]) -> MarkdownInline
-                if closer.char == "~" {
-                    use = closer.count
-                    wrap = { .strikethrough($0) }
-                } else if let mark = Self.mark(for: closer.char) {
-                    use = closer.count
-                    wrap = { .mark(mark, $0) }
-                } else if opener.count >= 2 && closer.count >= 2 {
-                    use = 2
-                    wrap = { .strong($0) }
-                } else {
-                    use = 1
-                    wrap = { .emphasis($0) }
-                }
-                opener.count -= use
-                closer.count -= use
-                var replacement: [Node] = []
-                if opener.count > 0 { replacement.append(.delimiter(opener)) }
-                replacement.append(.inline(wrap(inner)))
-                let newCloserIndex = oi + replacement.count
-                if closer.count > 0 { replacement.append(.delimiter(closer)) }
-                nodes.replaceSubrange(oi...closerIndex, with: replacement)
-                // Nodes between the opener and the closer are gone; bottoms past the opener move to it.
-                for (key, value) in openersBottom where value > oi { openersBottom[key] = oi }
-                closerIndex = newCloserIndex
+                if closer.count > 0 { nodes.append(.delimiter(closer)) }
             }
+        }
+
+        /// The nearest delimiter after index `limit` that `closer`, which comes next, can close.
+        private func openerIndex(for closer: Delimiter, above limit: Int) -> Int? {
+            var index = nodes.count - 1
+            while index > limit {
+                if case .delimiter(let opener) = nodes[index], opener.char == closer.char, opener.canOpen {
+                    if closer.char != "*", closer.char != "_" {
+                        if opener.count == closer.count { return index }
+                    } else {
+                        let oddMatch = (opener.canClose || closer.canOpen)
+                            && (opener.originalCount + closer.originalCount) % 3 == 0
+                            && !(opener.originalCount % 3 == 0 && closer.originalCount % 3 == 0)
+                        if !oddMatch { return index }
+                    }
+                }
+                index -= 1
+            }
+            return nil
         }
 
         private static func delimiterKind(_ d: Delimiter) -> Int {

@@ -178,8 +178,13 @@ public enum MathParser {
                     let argument = parseArgument()
                     attach(argument, superscript: c == "^", to: &out)
                 case "'":
-                    pos += 1
-                    attach(.atom("′", .ordinary), superscript: true, to: &out, appending: true)
+                    var primes = 0
+                    while let c = peek(), c == "'" || (c.isWhitespace && primes > 0) {
+                        if c == "'" { primes += 1 }
+                        pos += 1
+                    }
+                    let prime = MathNode.atom("′", .ordinary)
+                    attach(primes == 1 ? prime : .row(Array(repeating: prime, count: primes)), superscript: true, to: &out, appending: true)
                 case "~":
                     pos += 1
                     out.append(.space(0.33))
@@ -266,11 +271,13 @@ public enum MathParser {
         }
 
         mutating func attach(_ script: MathNode, superscript: Bool, to out: inout [MathNode], appending: Bool = false) {
-            let base = out.popLast() ?? .row([])
+            var base = out.popLast() ?? .row([])
             if case .scripts(let inner, var sup, var sub) = base {
                 if superscript {
                     if sup == nil || appending {
-                        sup = sup.map { .row([$0, script]) } ?? script
+                        // Primes extend one row; nesting a row per prime would make a tree deep
+                        // enough to exhaust the stack.
+                        if case .row(let items)? = sup { sup = .row(items + [script]) } else { sup = sup.map { .row([$0, script]) } ?? script }
                         out.append(.scripts(inner, sup: sup, sub: sub))
                         return
                     }
@@ -279,6 +286,10 @@ public enum MathParser {
                     out.append(.scripts(inner, sup: sup, sub: sub))
                     return
                 }
+                // `a^b^c` isn't valid TeX. The extra script gets an empty base of its own: wrapping
+                // the whole expression each time would make a tree deep enough to exhaust the stack.
+                out.append(base)
+                base = .row([])
             }
             out.append(.scripts(base, sup: superscript ? script : nil, sub: superscript ? nil : script))
         }
@@ -317,9 +328,11 @@ public enum MathParser {
             case "sqrt":
                 skipSpaces()
                 var index: MathNode?
-                if peek() == "[" {
+                if peek() == "[", depth < Self.maxDepth {
                     pos += 1
+                    depth += 1
                     index = Self.row(parseList(stops: [.bracket]))
+                    depth -= 1
                 }
                 return .root(parseArgument(), index: index)
 

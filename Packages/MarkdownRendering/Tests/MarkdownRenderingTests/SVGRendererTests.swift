@@ -93,4 +93,35 @@ struct SVGRendererTests {
             #expect(elapsed < .seconds(2), "took \(elapsed)")
         }
     }
+
+    /// A clip path whose `<use>` leads back to itself, directly or through others.
+    @Test func clipPathCyclesEnd() {
+        let own = ##"<svg width="10" height="10"><clipPath id="c"><g id="g"><use href="#g"/></g></clipPath><rect width="9" height="9" clip-path="url(#c)"/></svg>"##
+        // Each level uses the next one ten times: 10^12 shapes if nothing stops it.
+        let levels = (0..<12).map { n in
+            "<g id=\"g\(n)\">" + String(repeating: "<use href=\"#g\(n + 1)\"/>", count: 10) + "</g>"
+        }.joined()
+        let bomb = "<svg width=\"10\" height=\"10\"><defs>\(levels)<g id=\"g12\"><rect width=\"1\" height=\"1\"/></g></defs>"
+            + "<clipPath id=\"c\"><g><use href=\"#g0\"/></g></clipPath><rect width=\"9\" height=\"9\" clip-path=\"url(#c)\"/></svg>"
+        for svg in [own, bomb] {
+            let elapsed = ContinuousClock().measure { _ = SVGRenderer.rasterize(Data(svg.utf8), maxPixelSize: 64) }
+            #expect(elapsed < .seconds(2), "took \(elapsed)")
+        }
+    }
+
+    @Test func manyStyleCommentsStayLinear() {
+        let css = String(repeating: "/**/", count: 200_000) + ".on { fill: lime }"
+        var rules: [(selector: String, properties: [String: String])] = []
+        let elapsed = ContinuousClock().measure { rules = SVGParse.styleSheet(css) }
+        #expect(rules.map(\.selector) == [".on"])
+        #expect(elapsed < .seconds(2), "took \(elapsed)")
+    }
+
+    /// Thousands of large translucent layers: each is cheap to write and slow to draw.
+    @Test func slowDrawingIsCutShort() {
+        let layers = String(repeating: "<g opacity=\".5\"><rect width=\"999\" height=\"999\"/></g>", count: 9_000)
+        let svg = "<svg width=\"1000\" height=\"1000\">\(layers)</svg>"
+        let elapsed = ContinuousClock().measure { _ = SVGRenderer.rasterize(Data(svg.utf8), maxPixelSize: 2048) }
+        #expect(elapsed < SVGRenderer.maxDrawTime + .seconds(3), "took \(elapsed)")
+    }
 }

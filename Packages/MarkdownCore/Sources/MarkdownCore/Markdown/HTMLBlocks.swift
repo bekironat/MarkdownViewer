@@ -155,11 +155,13 @@ struct HTMLTreeBuilder {
         return nil
     }
 
+    private static let attributeRegex = try? NSRegularExpression(
+        pattern: #"([A-Za-z_:][-A-Za-z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?"#)
+
     static func attributes(in tag: String, after name: String) -> [String: String] {
         var body = tag.dropFirst(1 + name.count)
         if body.hasSuffix("/>") { body = body.dropLast(2) } else if body.hasSuffix(">") { body = body.dropLast() }
-        let pattern = #"([A-Za-z_:][-A-Za-z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [:] }
+        guard let regex = attributeRegex else { return [:] }
         let text = String(body)
         let ns = text as NSString
         var result: [String: String] = [:]

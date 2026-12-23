@@ -203,6 +203,9 @@ private struct Engine {
         var chains: [[Int]] = []  // per graphEdge, virtual nodes in DAG direction
         var labelHost: [Int: Int] = [:]  // graphEdge index -> dummy hosting its label
         var edgeLabels: [Int: [String]] = [:]
+        // Many edges that each cross many layers would need millions of dummies. Past the budget an
+        // edge gets one, halfway, to carry its label.
+        var dummyBudget = 20_000
         for (k, (a, b)) in dag.enumerated() {
             let original = diagram.edges[graphEdges[k].index]
             var chain = [a]
@@ -214,7 +217,8 @@ private struct Engine {
                 lines = measurer.wrap(text, maxWidth: 160)
                 edgeLabels[k] = lines
             }
-            for r in stride(from: rank[a] + 1, to: rank[b], by: 1) {
+            dummyBudget -= span
+            for r in dummyBudget > 0 ? rank[a] + 1..<rank[b] : mid..<mid + 1 {
                 var cross: CGFloat = 0, along: CGFloat = 0
                 if r == mid, let lines {
                     let s = measurer.size(of: lines)
@@ -331,13 +335,15 @@ private struct Engine {
         var clusterFrames: [String: CGRect] = [:]
         var laidClusters: [LaidOutCluster] = []
         let subgraphs = diagram.subgraphs
+        let parents = Dictionary(subgraphs.map { ($0.id, $0.parent) }, uniquingKeysWith: { first, _ in first })
         let depthOf: (FlowSubgraph) -> Int = { g in
             var d = 0
             var p = g.parent
-            while let pid = p { d += 1; p = subgraphs.first(where: { $0.id == pid })?.parent }
+            while let pid = p { d += 1; p = parents[pid] ?? nil }
             return d
         }
-        for g in diagram.subgraphs.sorted(by: { depthOf($0) > depthOf($1) }) {
+        let deepestFirst = subgraphs.map { ($0, depthOf($0)) }.sorted { $0.1 > $1.1 }.map(\.0)
+        for g in deepestFirst {
             var rect: CGRect?
             for id in g.nodeIDs { if let i = nodeIndex[id] { rect = rect.map { $0.union(laidNodes[i].frame) } ?? laidNodes[i].frame } }
             for child in diagram.subgraphs where child.parent == g.id {

@@ -5,6 +5,23 @@ public enum MermaidParser {
     /// Parses `source`. Unknown diagram types and oversized diagrams come back as
     /// MermaidDiagram/unsupported(kind:), so the caller can show the source instead.
     public static func parse(_ source: String) -> MermaidDiagram {
+        guard source.utf8.count <= maxSourceBytes else { return .unsupported(kind: "very large") }
+        let diagram = parseAnySize(source)
+        if case .flowchart(let chart) = diagram,
+           chart.nodes.count > maxNodes || chart.edges.count > maxEdges || chart.subgraphs.count > maxSubgraphs {
+            return .unsupported(kind: "very large")
+        }
+        return diagram
+    }
+
+    /// Diagrams are laid out while the reader waits, so ones past these sizes aren't drawn.
+    /// Mermaid itself stops at 50,000 characters and 500 edges.
+    static let maxSourceBytes = 50_000
+    static let maxNodes = 1_000
+    static let maxEdges = 2_000
+    static let maxSubgraphs = 200
+
+    private static func parseAnySize(_ source: String) -> MermaidDiagram {
         var lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         lines = stripFrontMatterAndDirectives(lines)
         guard let headerIndex = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
@@ -266,7 +283,8 @@ struct FlowScanner {
             skipSpaces()
             let right = parseGroup(into: &builder)
             guard !right.isEmpty else { return }
-            for a in left {
+            // `a & b & … --> c & d & …` multiplies, so a short line can ask for millions of edges.
+            for a in left where builder.edges.count <= MermaidParser.maxEdges {
                 for b in right {
                     builder.edges.append(FlowEdge(from: a, to: b, label: edge.label, stroke: edge.stroke,
                                                   startHead: edge.start, endHead: edge.end))

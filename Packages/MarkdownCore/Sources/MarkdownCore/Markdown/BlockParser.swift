@@ -154,19 +154,13 @@ public enum MarkdownParser {
     }
 
     static func normalizeLines(_ source: String) -> [String] {
-        var text = source
-        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
-        return text
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .map { expandLeadingTabs(String($0)) }
+        MarkdownStream.splitLines(source.utf8[...], atDocumentStart: true).lines
     }
 
     /// Expands tabs in a line's indentation, including tabs after block markers such as `>`, `-`,
     /// `1.` and `#`, so `>\t\tcode` and `#\tTitle` line up as if typed with spaces (tab stops of 4).
     static func expandLeadingTabs(_ line: String) -> String {
-        guard line.contains("\t") else { return line }
+        guard line.utf8.contains(0x09) else { return line }
         var out = ""
         var column = 0
         var index = line.startIndex
@@ -395,7 +389,7 @@ struct BlockParser {
             var remaining = parser.extractReferences(from: paragraph)
             if let last = remaining.last {
                 // Spaces at the end of a paragraph are not a line break.
-                remaining[remaining.count - 1] = String(last.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed())
+                remaining[remaining.count - 1] = last.droppingTrailingSpaces
                 blocks.append(.paragraph(remaining.joined(separator: "\n")))
             }
             paragraph.removeAll()
@@ -539,7 +533,7 @@ struct BlockParser {
                 } else if case .definitionList? = blocks.last, case .definitionList(let list) = blocks.removeLast() {
                     items = list  // another definition for the last term
                 } else if i > lines.startIndex, lines[i - 1].isBlankLine,
-                          case .paragraph(let text)? = blocks.last, !text.contains("\n") {
+                          case .paragraph(let text)? = blocks.last, !text.utf8.contains(0x0A) {
                     items = [(text, [])]  // a blank line between term and definition
                     blocks.removeLast()
                 }
@@ -626,14 +620,14 @@ struct BlockParser {
                 continue
             }
 
-            if gitHubExtensions, i + 1 < lines.endIndex, trimmed.contains("|"),
+            if gitHubExtensions, i + 1 < lines.endIndex, trimmed.utf8.contains(0x7C),
                let alignments = Self.tableDelimiterRow(lines[i + 1]),
                Self.splitTableRow(String(trimmed)).count == alignments.count {
                 flush(&blocks, &paragraph, &self)
                 let header = Self.splitTableRow(String(trimmed))
                 i += 2
                 var rows: [[String]] = []
-                while i < lines.endIndex, !lines[i].isBlankLine, !startsBlock(lines[i]) || lines[i].contains("|") {
+                while i < lines.endIndex, !lines[i].isBlankLine, !startsBlock(lines[i]) || lines[i].utf8.contains(0x7C) {
                     var cells = Self.splitTableRow(lines[i].trimmingCharacters(in: .whitespaces))
                     if cells.count < header.count { cells += Array(repeating: "", count: header.count - cells.count) }
                     if cells.count > header.count { cells = Array(cells.prefix(header.count)) }
@@ -988,7 +982,7 @@ struct BlockParser {
     /// definition may spread over several lines: the label, destination and title can each wrap.
     mutating func extractReferences(from paragraph: [String]) -> [String] {
         var lines = paragraph[...]
-        while lines.first?.hasPrefix("[") == true, let ref = Self.parseReference(lines) {
+        while lines.first?.hasPrefix("[") == true, let ref = Self.reference(atStartOf: lines) {
             let key = Self.normalizeLabel(ref.label)
             if references[key] == nil {
                 references[key] = LinkReference(destination: ref.destination, title: ref.title)
@@ -1003,12 +997,29 @@ struct BlockParser {
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
+    typealias ReferenceDefinition = (label: String, destination: String, title: String?, lineCount: Int)
+
     /// The link reference definition at the start of `lines`, and how many lines it takes.
-    static func parseReference(_ lines: ArraySlice<String>) -> (label: String, destination: String, title: String?, lineCount: Int)? {
-        // A definition longer than this many lines is not worth looking for.
-        let text = Array(lines.prefix(64).joined(separator: "\n"))
+    static func reference(atStartOf lines: ArraySlice<String>) -> ReferenceDefinition? {
+        // Nearly every definition is one or two lines long. Only when reading ran into the end of
+        // those few lines is a longer stretch tried; more than 64 lines isn't worth looking at.
+        var ranOut = false
+        let short = parseReference(lines.prefix(3), ranOut: &ranOut)
+        guard ranOut, lines.count > 3 else { return short }
+        return parseReference(lines.prefix(64), ranOut: &ranOut)
+    }
+
+    /// Reads a definition from `lines`. `ranOut` is set when the answer could change with more lines.
+    private static func parseReference(_ lines: ArraySlice<String>, ranOut: inout Bool) -> ReferenceDefinition? {
+        let text = Array(lines.joined(separator: "\n"))
         var i = 0
-        func at(_ k: Int) -> Character? { k < text.count ? text[k] : nil }
+        var reachedEnd = false
+        defer { ranOut = reachedEnd }
+        func at(_ k: Int) -> Character? {
+            if k < text.count { return text[k] }
+            reachedEnd = true
+            return nil
+        }
         func isEscapable(_ c: Character?) -> Bool { c.map { $0.isASCII && ($0.isPunctuation || $0.isSymbol) } ?? false }
         /// Skips spaces, tabs and at most one line break. Returns false on a second line break.
         func skipSpace() -> Bool {
@@ -1177,14 +1188,14 @@ struct BlockParser {
 
     static func tableDelimiterRow(_ line: String) -> [TableAlignment]? {
         let t = line.trimmingCharacters(in: .whitespaces)
-        guard t.contains("-"), t.allSatisfy({ "|:- ".contains($0) }) else { return nil }
-        guard t.contains("|") || t.contains(":") else { return nil }
+        guard t.utf8.contains(0x2D), t.utf8.allSatisfy({ $0 == 0x7C || $0 == 0x3A || $0 == 0x2D || $0 == 0x20 }) else { return nil }
+        guard t.utf8.contains(0x7C) || t.utf8.contains(0x3A) else { return nil }
         let cells = splitTableRow(t)
         guard !cells.isEmpty else { return nil }
         var result: [TableAlignment] = []
         for cell in cells {
             let c = cell.trimmingCharacters(in: .whitespaces)
-            guard c.contains("-") else { return nil }
+            guard c.utf8.contains(0x2D) else { return nil }
             let left = c.hasPrefix(":"), right = c.hasSuffix(":")
             result.append(left && right ? .center : left ? .left : right ? .right : .none)
         }
@@ -1246,7 +1257,7 @@ struct Fence {
         let run = line.prefix(while: { $0 == f }).count
         guard run >= 3 else { return nil }
         let info = line.dropFirst(run).trimmingCharacters(in: .whitespaces)
-        if f == "`", info.contains("`") { return nil }
+        if f == "`", info.utf8.contains(0x60) { return nil }
         character = f
         length = run
         let word = Entities.unescapeAndDecode(info)
@@ -1311,23 +1322,38 @@ struct ListMarker {
 // MARK: - String helpers
 
 extension StringProtocol {
-    var isBlankLine: Bool { allSatisfy { $0 == " " || $0 == "\t" } }
+    // These run on every line, most of them several times, so they read bytes, not characters.
+
+    var isBlankLine: Bool { utf8.allSatisfy { $0 == 0x20 || $0 == 0x09 } }
 
     var leadingSpaces: Int {
         var count = 0
-        for ch in self {
-            if ch == " " { count += 1 } else { break }
+        for byte in utf8 {
+            if byte == 0x20 { count += 1 } else { break }
         }
         return count
     }
 
     func droppingLeadingSpaces(_ n: Int) -> SubSequence {
-        var idx = startIndex
+        let bytes = utf8
+        var idx = bytes.startIndex
         var dropped = 0
-        while dropped < n, idx < endIndex, self[idx] == " " {
-            idx = index(after: idx)
+        while dropped < n, idx < bytes.endIndex, bytes[idx] == 0x20 {
+            idx = bytes.index(after: idx)
             dropped += 1
         }
         return self[idx...]
+    }
+
+    /// The text without the spaces and tabs at its end.
+    var droppingTrailingSpaces: String {
+        let bytes = utf8
+        var idx = bytes.startIndex, end = idx
+        while idx < bytes.endIndex {
+            let byte = bytes[idx]
+            idx = bytes.index(after: idx)
+            if byte != 0x20, byte != 0x09 { end = idx }
+        }
+        return String(self[..<end])
     }
 }

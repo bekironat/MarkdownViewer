@@ -7,13 +7,16 @@ import Foundation
 /// Supports shapes, paths (every command, arcs included), groups and transforms, `<use>`,
 /// linear and radial gradients, clip paths, simple `<style>` rules (tag, `.class` and `#id`
 /// selectors) and text. Filters, masks, patterns and embedded images are skipped. Nothing outside
-/// the file is ever loaded, entity declarations are refused, and element count, nesting and
-/// `<use>` depth are capped, so a hostile file can't exhaust memory or time.
+/// the file is ever loaded, entity declarations are refused, and element count, nesting, `<use>`
+/// depth and drawing time are capped, so a hostile file can't exhaust memory or time.
 enum SVGRenderer {
     static let maxBytes = 2 * 1024 * 1024
     static let maxElements = 20_000
     static let maxDepth = 64
     static let maxDrawOperations = 50_000
+    /// Drawing stops here and the image keeps what was drawn. The counts above don't limit how long
+    /// each operation takes, and a few kilobytes can ask for thousands of full-size layers.
+    static let maxDrawTime: Duration = .seconds(4)
 
     /// Whether `data` looks like an SVG document.
     static func isSVG(_ data: Data) -> Bool {
@@ -132,6 +135,16 @@ final class SVGDocument {
     private var ids: [String: SVGElement] = [:]
     private var rules: [(selector: String, properties: [String: String])] = []
     private var operations = 0
+    private var deadline: ContinuousClock.Instant?
+
+    /// Counts one more element drawn or clipped to; false once the file has used up its share, or
+    /// the image is no longer wanted.
+    private func mayContinue(depth: Int) -> Bool {
+        guard depth < SVGRenderer.maxDepth, operations < SVGRenderer.maxDrawOperations, !Task.isCancelled,
+              deadline.map({ ContinuousClock.now < $0 }) ?? true else { return false }
+        operations += 1
+        return true
+    }
 
     init?(data: Data) {
         // Entity declarations are the classic route to XML expansion attacks; SVG never needs them.
@@ -174,6 +187,7 @@ final class SVGDocument {
     }
 
     func draw(in context: CGContext) {
+        deadline = .now + SVGRenderer.maxDrawTime
         if let viewBox {
             let sx = size.width / viewBox.width, sy = size.height / viewBox.height
             if preserveAspectRatio.hasPrefix("none") {
@@ -245,8 +259,7 @@ final class SVGDocument {
     }
 
     private func draw(_ element: SVGElement, in context: CGContext, inheriting parent: SVGStyle, depth: Int) {
-        guard depth < SVGRenderer.maxDepth, operations < SVGRenderer.maxDrawOperations else { return }
-        operations += 1
+        guard mayContinue(depth: depth) else { return }
         switch element.name {
         case "defs", "clipPath", "linearGradient", "radialGradient", "style", "title", "desc", "metadata", "mask",
              "pattern", "filter", "symbol", "marker", "image", "foreignObject", "script":
@@ -356,20 +369,20 @@ final class SVGDocument {
     /// The union of a `<clipPath>`'s shapes, with their transforms.
     private func clipPath(_ element: SVGElement) -> CGPath {
         let path = CGMutablePath()
-        var transform = element["transform"].map(SVGParse.transform) ?? .identity
-        func add(_ child: SVGElement, _ parentTransform: CGAffineTransform) {
+        let transform = element["transform"].map(SVGParse.transform) ?? .identity
+        func add(_ child: SVGElement, _ parentTransform: CGAffineTransform, depth: Int) {
+            guard mayContinue(depth: depth) else { return }   // a `<use>` can lead back to itself
             var t = parentTransform
             if let own = child["transform"] { t = SVGParse.transform(own).concatenating(t) }
             if child.name == "use", let target = child.href.flatMap({ ids[String($0.dropFirst())] }), target !== child, target.name != "use" {
-                add(target, t)
+                add(target, t, depth: depth + 4)
             } else if child.name == "g" {
-                child.children.forEach { add($0, t) }
+                child.children.forEach { add($0, t, depth: depth + 1) }
             } else if let shape = shape(child) {
                 path.addPath(shape, transform: t)
             }
         }
-        element.children.forEach { add($0, transform) }
-        transform = .identity
+        element.children.forEach { add($0, transform, depth: 0) }
         return path
     }
 
@@ -666,10 +679,13 @@ enum SVGParse {
 
     /// Simple rules: `rect, .badge, #logo { fill: red }`. At-rules and comments are skipped.
     static func styleSheet(_ css: String) -> [(selector: String, properties: [String: String])] {
-        var text = css
-        while let start = text.range(of: "/*"), let end = text.range(of: "*/", range: start.upperBound..<text.endIndex) {
-            text.removeSubrange(start.lowerBound..<end.upperBound)
+        var text = ""
+        var rest = css[...]
+        while let start = rest.range(of: "/*"), let end = rest[start.upperBound...].range(of: "*/") {
+            text += rest[..<start.lowerBound]
+            rest = rest[end.upperBound...]
         }
+        text += rest
         var out: [(String, [String: String])] = []
         for block in text.split(separator: "}") {
             guard let open = block.firstIndex(of: "{") else { continue }

@@ -40,20 +40,38 @@ public struct StreamingMarkdownView: View {
     let text: String
     let options: MarkdownParser.Options
     var spacing: CGFloat?
-    @State private var stream: MarkdownStream
+    @State private var parser = StreamParser()
 
     /// Shows `text`, which may still be arriving. `spacing` overrides the theme's `blockSpacing`.
     public init(text: String, options: MarkdownParser.Options = [], spacing: CGFloat? = nil) {
         self.text = text
         self.options = options
         self.spacing = spacing
-        _stream = State(initialValue: MarkdownStream(text, options: options))
     }
 
     public var body: some View {
-        MarkdownDocumentView(stream.document, spacing: spacing)
-            .onChange(of: text) { _, newText in stream.update(to: newText) }
-            .onChange(of: options) { _, newOptions in stream = MarkdownStream(text, options: newOptions) }
+        MarkdownDocumentView(parser.document(for: text, options: options), spacing: spacing)
+    }
+}
+
+/// Keeps a `StreamingMarkdownView`'s stream between updates.
+///
+/// SwiftUI makes the view again for every update and throws away the initial value of its `@State`,
+/// so a stream created there would parse the whole text each time, only to be dropped.
+@MainActor
+final class StreamParser {
+    private var stream: MarkdownStream?
+    /// How often a text was parsed from the start.
+    private(set) var fullParses = 0
+
+    func document(for text: String, options: MarkdownParser.Options) -> MarkdownDocument {
+        if stream?.options == options {
+            stream?.update(to: text)
+        } else {
+            stream = MarkdownStream(text, options: options)
+            fullParses += 1
+        }
+        return stream?.document ?? MarkdownDocument(blocks: [], anchors: [:], outline: [])
     }
 }
 

@@ -3,6 +3,27 @@
 Changes to the MarkdownCore and MarkdownRendering libraries. Versions follow
 [semantic versioning](https://semver.org); see *Versions* in the README.
 
+## Unreleased
+
+### MarkdownCore
+
+- Parsing is 4 to 9 times as fast for prose, READMEs and lists of link definitions. 1.1.0 had made it
+  slower: trimming the spaces that end a paragraph took most of the time.
+- `MarkdownStream` reuses the inline content of a list or table that is still growing.
+- Fixed: a formula of a few thousand nested commands (`\hat\hat…`, `\sqrt[\sqrt[…`) or primes could
+  exhaust the stack and crash the app.
+- Fixed: input that took time proportional to its length squared, such as unclosed link destinations
+  (`[a](b[a](b…`), long runs of `)` after a URL, and many emphasized words in one paragraph.
+- A link destination may nest at most 32 parentheses, as in cmark.
+- Mermaid diagrams over 50,000 bytes, 1,000 nodes, 2,000 edges or 200 subgraphs come back as
+  `.unsupported`, so the source is shown instead of a layout that freezes the app.
+
+### MarkdownRendering
+
+- `StreamingMarkdownView` parsed the whole text again on every update; now only its unfinished end.
+- Fixed: an SVG whose clip path refers to itself crashed the app. Drawing an SVG now stops after 4
+  seconds, so an image made to be slow can't keep a processor core busy.
+
 ## 1.2.0 – 2026-12-22
 
 ### MarkdownCore

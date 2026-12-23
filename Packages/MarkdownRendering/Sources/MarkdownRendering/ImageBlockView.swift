@@ -201,7 +201,7 @@ final class LoadedImage: @unchecked Sendable {
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0, width * height <= maxSourcePixels else { return nil }
+              width > 0, height > 0, height <= maxSourcePixels / width else { return nil }   // dividing can't overflow
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,   // honors EXIF orientation

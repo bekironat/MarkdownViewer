@@ -36,6 +36,11 @@ public struct MarkdownStream: Sendable {
     private var frontMatterDecided = false
     private var frontMatter: (language: String, text: String, title: String?)?
     private var committed = Committed()
+    /// Inline content of the uncommitted blocks, by source text. A long list or table stays
+    /// uncommitted while it grows, and only its last item or row is new.
+    private var tailInlines: [String: [MarkdownInline]] = [:]
+    /// What `tailInlines` was parsed with.
+    private var tailParser: InlineParser?
 
     /// The finished part of the document, plus what converting the rest needs to continue from.
     private struct Committed: Sendable {
@@ -128,6 +133,9 @@ public struct MarkdownStream: Sendable {
             reconvertCommitted(with: inlineParser)
         }
 
+        if tailParser?.isEquivalent(to: inlineParser) != true { tailInlines = [:] }
+        tailParser = inlineParser
+
         let count = commitCount(raws, starts: starts, complete: split.complete)
         if count > 0 {
             // Parse the committed lines on their own to learn which references and footnotes they
@@ -139,7 +147,7 @@ public struct MarkdownStream: Sendable {
                 committed.footnotes.merge(chunkParser.footnotes) { first, _ in first }
                 committed.abbreviations.merge(chunkParser.abbreviations)
                 let newRaws = Array(raws[..<count])
-                var converter = BlockConverter(inlineParser: inlineParser)
+                var converter = BlockConverter(inlineParser: inlineParser, known: tailInlines)
                 for block in converter.convertBlocks(newRaws, slugger: &committed.slugger) {
                     Self.append(block, to: &committed.blocks, anchors: &committed.anchors,
                                 outline: &committed.outline, options: options)
@@ -153,13 +161,14 @@ public struct MarkdownStream: Sendable {
 
         var blocks = committed.blocks, anchors = committed.anchors, outline = committed.outline
         var slugger = committed.slugger
-        var converter = BlockConverter(inlineParser: inlineParser)
+        var converter = BlockConverter(inlineParser: inlineParser, known: tailInlines)
         for block in converter.convertBlocks(raws, slugger: &slugger) {
             Self.append(block, to: &blocks, anchors: &anchors, outline: &outline, options: options)
         }
         let mainCount = blocks.count
         MarkdownParser.appendFootnotes(footnotes, to: &blocks, anchors: &anchors, outline: &outline,
                                        converter: &converter, slugger: &slugger)
+        tailInlines = converter.used
         if let transform = MarkdownParser.inlineTransform(for: options) {
             for i in mainCount..<blocks.count { blocks[i] = blocks[i].mappingInlines(transform) }
         }

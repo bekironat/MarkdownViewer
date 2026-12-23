@@ -36,7 +36,7 @@ public enum LaTeXText {
     static func merged(_ runs: [Run]) -> [Run] {
         var out: [Run] = []
         for run in runs where !run.text.isEmpty {
-            if let last = out.last, last.level == run.level {
+            if out.last?.level == run.level {
                 out[out.count - 1].text += run.text
             } else {
                 out.append(run)
@@ -130,7 +130,11 @@ public enum LaTeXText {
                 pos += 1
                 return parseSequence(level: level, depth: depth + 1, stopAtBrace: true, textMode: textMode)
             }
-            if c == "\\" { return parseCommand(level: level, depth: depth + 1, textMode: textMode) }
+            if c == "\\" {
+                // Commands nest without braces too: `\hat\hat\hat…`.
+                guard depth < Self.maxDepth else { pos += 1; return [Run("\\", level: level)] }
+                return parseCommand(level: level, depth: depth + 1, textMode: textMode)
+            }
             pos += 1
             if c == "'" { return [Run("′", level: level)] }
             return [Run(String(c), level: level)]

@@ -76,6 +76,11 @@ struct HostileInputTests {
         ("docusaurus openers", ":::note\n"),
         ("mkdocs tabs", "=== \"t\"\n    x\n"),
         ("mkdocs admonitions", "!!! note\n    x\n"),
+        ("paired emphasis", "*a* "),
+        ("unclosed destinations", "[a](b"),
+        ("unclosed inline comments", "x <!--a> "),
+        ("unclosed HTML links", "x <a href=y>t "),
+        ("reference definitions", "[a]: b\n"),
     ])
     func parsingStaysLinear(name: String, unit: String) {
         _ = Self.time(String(repeating: unit, count: 2000))   // warm up
@@ -115,5 +120,57 @@ struct HostileInputTests {
         #expect(doc.blocks.count == 2)
         guard case .container(.center, _) = doc.blocks[0] else { Issue.record("not grouped: \(doc.blocks[0])"); return }
         #expect(doc.blocks[1] == .paragraph([.text("After")]))
+    }
+
+    /// Trailing punctuation is trimmed from a bare URL one character at a time.
+    @Test(arguments: [")", "&a;", "."])
+    func longURLEndingsStayLinear(unit: String) {
+        let (_, elapsed) = Self.time("https://example.com/" + String(repeating: unit, count: 50_000))
+        #expect(elapsed < .seconds(2), "took \(elapsed)")
+    }
+
+    /// Runs `work` on a thread with the stack a background task gets. Running out of it ends the process.
+    static func onSmallStack(_ work: @escaping @Sendable () -> Void) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let thread = Thread { work(); done.resume() }
+            thread.stackSize = 512 * 1024
+            thread.start()
+        }
+    }
+
+    @Test(arguments: ["\\hat", "\\frac", "\\sqrt", "\\sqrt[", "\\left(", "'", "^b", "_b", "a^", "{", "\\begin{matrix}"])
+    func deepMathFitsTheStack(unit: String) async {
+        let latex = String(repeating: unit, count: 20_000)
+        await Self.onSmallStack {
+            _ = LaTeXText.plainText(latex)
+            _ = MathParser.parse(latex) == MathParser.parse(latex)
+        }
+    }
+
+    @Test func primesAndExtraScriptsStayFlat() {
+        let prime = MathNode.atom("′", .ordinary)
+        #expect(MathParser.parse("f''") == .scripts(MathParser.parse("f"), sup: .row([prime, prime]), sub: nil))
+        #expect(LaTeXText.plainText("\\hat{x} + \\frac{a}{b}") == "x\u{0302} + a/b")
+    }
+
+    @Test func oversizedDiagramsShowTheirSource() {
+        func isUnsupported(_ source: String) -> Bool {
+            if case .unsupported = MermaidParser.parse(source) { true } else { false }
+        }
+        let many = (0..<120).map { "a\($0)" }.joined(separator: " & ") + " --> " + (0..<120).map { "b\($0)" }.joined(separator: " & ")
+        #expect(isUnsupported("graph TD\n" + many))
+        #expect(isUnsupported("graph TD\n" + (0..<300).map { "subgraph s\($0)\nx\($0)\nend\n" }.joined()))
+        #expect(isUnsupported("pie\n" + String(repeating: "%% comment\n", count: 10_000)))
+        #expect(!isUnsupported("graph TD\n" + (0..<400).map { "n\($0) --> n\($0 + 1)\n" }.joined()))
+    }
+
+    /// 500 edges that each cross up to a thousand layers would take a quarter of a million curve segments.
+    @Test func longEdgesKeepLabelsWithinTheBudget() {
+        let source = "graph TD\n" + (0..<500).map { "n\($0) --> n\($0 + 1)\nr -->|go| n\($0)\n" }.joined()
+        guard case .flowchart(let chart) = MermaidParser.parse(source) else { Issue.record("not drawn"); return }
+        let layout = FlowchartLayout.make(chart)
+        #expect(layout.edges.count == 1000)
+        #expect(layout.edges.filter { $0.label != nil }.count == 500)
+        #expect(layout.edges.map(\.segments.count).reduce(0, +) < 25_000)
     }
 }
